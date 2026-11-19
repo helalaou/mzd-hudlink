@@ -291,6 +291,10 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
         g_emit_event = 0xffffffff; g_emit_side = 0xffffffff;
         g_emit_angle = 0x7fffffff; g_emit_number = 0x7fffffff;
         g_emit_road[0] = '\0';
+        // Forget the last distance too, so the next route's first maneuver
+        // waits for its own distance instead of showing this route's last
+        // one.
+        hud_on_distance(0, 0);
     }
 
     if (mt == kMtManeuver) {

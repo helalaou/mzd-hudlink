@@ -175,6 +175,12 @@ thread. The sender compares the snapshot with what it last sent and makes the
 calls: `SetHUDDisplayMsgReq` for the icon and the distance,
 `SetHUD_Display_Msg2` for the road name.
 
+A maneuver is only drawn together with its distance. At the start of a route,
+CarPlay can send the first maneuver before the first valid distance, and
+drawing it then would show "0 m". The sender waits for the distance instead.
+When the HUD is cleared at the end of a route, the last distance is forgotten
+as well, so the next route's first maneuver also waits for its own distance.
+
 A ticker wakes the sender twice a second to resend the current frame, as the
 built-in navigation does, so the HUD doesn't time it out. The sender also
 clears the HUD at startup, because the HUD keeps its last frame across a

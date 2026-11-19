@@ -39,6 +39,14 @@ Maps.
 - Every bridge source file was cleaned up, and the comments were rewritten to
   match the code.
 
+### Fixed
+
+- The HUD no longer shows "0 m", or the previous route's last distance, at the
+  start of a route: a maneuver is only drawn once its distance has arrived.
+  Cyphnx described the "0 m" frame in the
+  [v2.0.0-imperial release notes](https://github.com/KidMixer/mazda-carplay-hud/releases/tag/v2.0.0-imperial)
+  of mazda-carplay-hud.
+
 ### Removed
 
 - The original install scripts (`install/`), replaced by `usb/`.

@@ -370,8 +370,10 @@ bool send_one(const NaviSnapshot &cur,
         if (side_idx < 0 || side_idx > 2) side_idx = 2;
         icon = kTurnIcons[cur.turn_event][side_idx];
     }
-    // Never send unit 0 with a maneuver, and clamp the distance to 16 bits so
-    // a far-away maneuver cannot wrap round to a small number.
+    // The sender only passes frames with a distance (see has_distance), so
+    // the unit fallback is a safeguard: never send unit 0 with a maneuver.
+    // Clamp the distance to 16 bits so a far-away maneuver cannot wrap round
+    // to a small number.
     int32_t draw = cur.distance_dec;
     if (draw < 0)      draw = 0;
     if (draw > 0xFFFF) draw = 0xFFFF;
@@ -399,6 +401,15 @@ bool send_one(const NaviSnapshot &cur,
     rc = VBS_NAVI_TMC_SetHUD_Display_Msg2(g_conn, &msg2, nullptr, nullptr, nullptr);
     if (rc != 0) { LOGE("hud_send: SetHUD_Display_Msg2 failed rc=%d", rc); return false; }
     return true;
+}
+
+// A maneuver is only drawn together with its distance. At the start of a
+// route, CarPlay can send the first maneuver before the first valid distance;
+// drawing it then would show "0 m" (or, on a later route, the last distance
+// of the route before). Until the distance arrives, the HUD stays as it is.
+bool has_distance(const NaviSnapshot &s)
+{
+    return s.distance_unit != 0;
 }
 
 // Sends an empty frame and a blank road name, which clears the HUD. Used at
@@ -533,10 +544,18 @@ void *sender_main(void *)
         }
 
         if (s2 != last_processed) {
-            send_one(snap, prev, sync_bit, /*force=*/false);
-            prev = snap;
+            if (has_distance(snap)) {
+                send_one(snap, prev, sync_bit, /*force=*/false);
+                prev = snap;
+            } else {
+                // Not sent, and prev is left alone, so the maneuver still
+                // counts as new (and makes the HUD redraw) once its distance
+                // arrives.
+                LOGD("hud: waiting for the distance before drawing the maneuver");
+            }
             last_processed = s2;
-        } else if (g_have_guidance.load(std::memory_order_relaxed)) {
+        } else if (g_have_guidance.load(std::memory_order_relaxed) &&
+                   has_distance(prev)) {
             // Woken by the ticker with nothing new: send the last frame again.
             send_one(prev, prev, sync_bit, /*force=*/true);
         }

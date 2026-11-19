@@ -158,7 +158,10 @@ at commit `9782e92`. Since the fork:
   (wireless adapters, [#2](https://github.com/KidMixer/mazda-carplay-hud/issues/2)),
   SlendyMilky (Waze, [#10](https://github.com/KidMixer/mazda-carplay-hud/issues/10))
   and ScorpAL (a review of the original installer,
-  [#6](https://github.com/KidMixer/mazda-carplay-hud/issues/6)).
+  [#6](https://github.com/KidMixer/mazda-carplay-hud/issues/6)), and by Cyphnx
+  in the
+  [v2.0.0-imperial release notes](https://github.com/KidMixer/mazda-carplay-hud/releases/tag/v2.0.0-imperial)
+  (the "0 m" frame at the start of a route).
 
 Full attribution is in [NOTICE.md](NOTICE.md) and [AUTHORS](AUTHORS).
 
