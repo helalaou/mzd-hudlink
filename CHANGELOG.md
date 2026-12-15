@@ -5,7 +5,7 @@
 The first HUDLink release, forked from
 [mazda-carplay-hud](https://github.com/KidMixer/mazda-carplay-hud) at commit
 `9782e92` and tested in a car over wireless CarPlay with Apple Maps and Google
-Maps.
+Maps, with the navigation SD card inserted.
 
 ### Added
 

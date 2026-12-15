@@ -34,6 +34,8 @@ models that came with CarPlay, and sources.
   with the exit to take, ferries and the destination.
 - **Road names** for the road you're turning onto.
 - **Speed and traffic signs** keep working next to the directions.
+- **Works with the navigation SD card.** With the card inserted, the HUD shows
+  CarPlay's directions along with the speed limit and road signs.
 - **Wired or wireless CarPlay.** The bridge runs inside the head unit's own
   CarPlay process, so the connection type doesn't matter.
 - **Nothing on the phone.** No app to install and no internet connection
@@ -96,13 +98,14 @@ message formats and the installer's checks.
 
 ## Tested
 
-| Car | Head unit | HUD | CarPlay | Working apps |
-|---|---|---|---|---|
-| The author's car | CMU150, firmware 74.00.324A, North America | Colour windshield HUD | Wireless, through a third-party hub with smartBox firmware (Carabc "smartbox bfcf") | Apple Maps, Google Maps |
-| 2017 Mazda3 Grand Touring hatchback (BN), [reported by a user](https://github.com/helalaou/mzd-hudlink/issues/2) | CMU150, firmware 74.00.324A, North America | Monochrome flip-up HUD | Wired, through an aftermarket USB hub | Apple Maps, Google Maps |
+| Car | Head unit | HUD | CarPlay | Navigation SD card | Working apps |
+|---|---|---|---|---|---|
+| The author's car | CMU150, firmware 74.00.324A, North America | Colour windshield HUD | Wireless, through a third-party hub with smartBox firmware (Carabc "smartbox bfcf") | Inserted | Apple Maps, Google Maps |
+| 2017 Mazda3 Grand Touring hatchback (BN), [reported by a user](https://github.com/helalaou/mzd-hudlink/issues/2) | CMU150, firmware 74.00.324A, North America | Monochrome flip-up HUD | Wired, through an aftermarket USB hub | Removed | Apple Maps, Google Maps |
 
-In the author's car the HUD shows turn arrows, distance to the turn and road
-names, alongside its own speed and traffic sign display. The Mazda3 report
+In the author's car, with the navigation SD card inserted, the HUD shows turn
+arrows, distance to the turn and road names, and the speed limit and road signs
+keep showing next to them. The Mazda3 report
 confirms the guidance and the distance countdown on the flip-up HUD; its longer
 checks (navigation SD card, route recalculation, repeated power cycles) are
 still pending.
@@ -120,9 +123,6 @@ own theme changes, which aren't part of HUDLink.
 - **Some wireless adapters block route guidance.** A Carlinkit CPC200-U2W
   leaves the HUD blank; adapters with smartBox firmware work
   ([mazda-carplay-hud#2](https://github.com/KidMixer/mazda-carplay-hud/issues/2)).
-- **Using the navigation SD card at the same time hasn't been tested.** The
-  original bridge's author warns it may cause conflicts
-  ([forum post](https://www.mazda3revolution.com/threads/turn-by-turn-in-hud-with-carplay.258547/)).
 - **Only firmware 74.00.324 is supported.** The installer refuses anything else.
 
 ## Documentation
