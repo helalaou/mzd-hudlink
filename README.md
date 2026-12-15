@@ -88,17 +88,20 @@ message formats and the installer's checks.
 
 ## Tested
 
-| | |
-|---|---|
-| Head unit | Mazda Connect CMU150, firmware 74.00.324A, North America |
-| CarPlay | Wireless, through a third-party hub with smartBox firmware (Carabc "smartbox bfcf") |
-| Apps | Apple Maps and Google Maps |
-| On the HUD | Turn arrows, distance to the turn and road names, alongside the HUD's own speed and traffic sign display |
+| Car | Head unit | HUD | CarPlay | Working apps |
+|---|---|---|---|---|
+| The author's car | CMU150, firmware 74.00.324A, North America | Colour windshield HUD | Wireless, through a third-party hub with smartBox firmware (Carabc "smartbox bfcf") | Apple Maps, Google Maps |
+| 2017 Mazda3 Grand Touring hatchback (BN), [reported by a user](https://github.com/helalaou/mzd-hudlink/issues/2) | CMU150, firmware 74.00.324A, North America | Monochrome flip-up HUD | Wired, through an aftermarket USB hub | Apple Maps, Google Maps |
 
-Tested in one car so far. Wired CarPlay reaches the bridge through the same
-path inside the head unit. The original bridge was developed on the Asian (ADR)
-version of firmware 74.00.324. The test car also runs other tweaks from
-mzd-v74-tweaks and its own theme changes, which aren't part of HUDLink.
+In the author's car the HUD shows turn arrows, distance to the turn and road
+names, alongside its own speed and traffic sign display. The Mazda3 report
+confirms the guidance and the distance countdown on the flip-up HUD; its longer
+checks (navigation SD card, route recalculation, repeated power cycles) are
+still pending.
+
+The original bridge was developed on the Asian (ADR) version of firmware
+74.00.324. The author's car also runs other tweaks from mzd-v74-tweaks and its
+own theme changes, which aren't part of HUDLink.
 
 ## Known issues
 
