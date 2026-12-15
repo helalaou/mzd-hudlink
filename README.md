@@ -6,6 +6,14 @@ first-generation Mazda Connect cars. Apple Maps and Google Maps directions
 appear on the HUD the same way the built-in SD-card navigation's directions do,
 and the HUD's speed and traffic sign display keeps working.
 
+![Left turn onto Shady Ave: the HUD shows the same left arrow, 0.3 mi and road name as the CarPlay screen](docs/images/hudlink-left-turn.jpg)
+
+![Right turn onto Tilbury Ave: the HUD shows the same right arrow, 50 ft and road name as the CarPlay screen, next to the 25 mph speed limit](docs/images/hudlink-right-turn.jpg)
+
+Two turns in the author's car. The HUD (amber) shows the same turn, distance
+and road name as CarPlay (green), and in the second photo the speed limit stays
+on the HUD next to the directions.
+
 ## Why
 
 Mazda only began showing CarPlay directions on the HUD around the 2023–2024
