@@ -50,6 +50,12 @@ Maps, with the navigation SD card inserted.
   distance, as soon as it does.
 - A maneuver the iPhone sends again replaces the earlier copy. It used to empty
   the list, which left the HUD stuck until the route was recalculated.
+- The HUD no longer keeps the last maneuver for good when the iPhone stops
+  giving directions without CarPlay saying so: after arriving, when an app that
+  gives no directions, such as Waze, takes over, or when guidance stops coming.
+  It is cleared once the guidance has listed no maneuver for 3 seconds, or no
+  guidance has come for 2 minutes; after a quiet spell mid-route, the route
+  comes back with the next guidance.
 - After a recalculation, the HUD no longer flashes the new route's maneuver
   that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the

@@ -35,6 +35,12 @@ void hud_on_next_turn(const char *road_name,
                       int32_t     turn_angle,
                       int32_t     turn_number);
 
+// A guidance message arrived. `listed` is the number of maneuvers it lists
+// as coming up: 0 once the route is over, or when an app that gives no
+// directions holds the turn-by-turn session. The sender clears the HUD when
+// the guidance stops listing maneuvers or stops coming (see sender_main).
+void hud_on_guidance(uint32_t listed);
+
 // Distance to the next maneuver.
 //   display_distance       the distance to show, times 1000, in
 //                          display_distance_unit

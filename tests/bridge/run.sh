@@ -27,7 +27,8 @@ flags=(
   -Wno-unused-const-variable
   -I"${src}"
   -DLOG_LEVEL=1 -DCARPLAY_VN_NORMALIZE=0
-  -DHUDLINK_TICK_MS=10
+  -DHUDLINK_TICK_MS=10 -DHUDLINK_UNLISTED_CLEAR_MS=100
+  -DHUDLINK_QUIET_CLEAR_MS=600
 )
 
 mkdir -p "$out"

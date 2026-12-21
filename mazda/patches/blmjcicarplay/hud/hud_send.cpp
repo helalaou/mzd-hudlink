@@ -45,8 +45,9 @@
 #include <unistd.h>
 
 // Defined in nav.cpp. Called after the HUD is cleared, so that a route started
-// again is shown even if it begins with the same maneuver.
-extern "C" void nav_request_reset(void);
+// again is shown even if it begins with the same maneuver. keep_route: the
+// route may carry on, so nav.cpp keeps its maneuvers.
+extern "C" void nav_request_reset(bool keep_route);
 
 namespace {
 
@@ -176,6 +177,20 @@ constexpr const char *kBusName = "com.jci.carplay.hud";
 #define HUDLINK_TICK_MS 500
 #endif
 
+// How long the HUD keeps a maneuver once the phone stops guiding, in
+// milliseconds (see sender_main): after the guidance stops listing a
+// maneuver, and after the guidance stops coming. The car's logs show the
+// iPhone quiet for up to 37 seconds in the middle of a route, and it can be
+// quiet for about a minute while the car stands still.
+#ifndef HUDLINK_UNLISTED_CLEAR_MS
+#define HUDLINK_UNLISTED_CLEAR_MS 3000
+#endif
+#ifndef HUDLINK_QUIET_CLEAR_MS
+#define HUDLINK_QUIET_CLEAR_MS 120000
+#endif
+constexpr uint32_t kUnlistedClearTicks = HUDLINK_UNLISTED_CLEAR_MS / HUDLINK_TICK_MS;
+constexpr uint32_t kQuietClearTicks    = HUDLINK_QUIET_CLEAR_MS / HUDLINK_TICK_MS;
+
 // ---- HUD icons ---------------------------------------------------------------
 //
 // The turn icon codes the HUD understands (NaviTurns in headunit's hud.h).
@@ -289,6 +304,11 @@ std::atomic<bool>       g_stop{false};          // the sender should stop
 std::atomic<uint32_t>   g_tick{0};              // counts keep-alive ticks
 std::atomic<bool>       g_have_guidance{false}; // a route is active: repeat the frame on each tick
 std::atomic<bool>       g_clear_req{false};     // navigation ended: clear the HUD
+
+// The phone's guidance, as hud_on_guidance() last saw it, in g_tick ticks.
+std::atomic<uint32_t>   g_guidance_tick{0};     // when the latest guidance message came
+std::atomic<bool>       g_listing{true};        // it listed a maneuver
+std::atomic<uint32_t>   g_unlisted_tick{0};     // when the guidance stopped listing one
 
 // The service bus connection. Created, used and freed by the sender thread
 // only.
@@ -409,6 +429,13 @@ bool send_one(const NaviSnapshot &cur,
     if (rc != 0) { LOGE("hud_send: SetHUD_Display_Msg2 failed rc=%d", rc); return false; }
     return true;
 }
+
+// Why the sender clears the HUD: kClearRoute when the route is over,
+// kClearKeepRoute when it may carry on (see sender_main).
+enum Clear { kNoClear, kClearRoute, kClearKeepRoute };
+
+// The Android Auto turn event for the destination (see kTurnIcons).
+constexpr uint32_t kTurnDestination = 19;
 
 // A maneuver is only drawn together with its distance. At the start of a
 // route, CarPlay can send the first maneuver before the first valid distance;
@@ -570,16 +597,36 @@ void *sender_main(void *)
         // Clear the HUD when navigation or the CarPlay session ended (see
         // carplay_status_start in devmgr_shim.cpp). The callbacks only set a
         // flag; the clear happens here, so the snapshot keeps a single writer.
-        // The HUD is not cleared just because updates pause, as they do while
-        // the car waits at a light.
+        // Also clear it when the phone stops guiding while a maneuver is
+        // shown, so that it never stays on the HUD for good:
+        //   - The guidance has listed no maneuver for kUnlistedClearTicks: the
+        //     route is over, or an app that gives no directions, such as Waze,
+        //     took over the turn-by-turn session.
+        //   - No guidance has come for kQuietClearTicks. The route is kept and
+        //     shown again when guidance resumes, since the iPhone goes quiet
+        //     while the car waits, unless the HUD showed the destination:
+        //     after arriving, the iPhone simply stops.
+        const uint32_t now = g_tick.load(std::memory_order_relaxed);
+        Clear clear = kNoClear;
         if (g_clear_req.exchange(false, std::memory_order_relaxed)) {
             LOGD("hud: navigation ended, clearing the HUD");
-            if (send_clear(sync_bit)) {
-                g_have_guidance.store(false, std::memory_order_relaxed);
-                prev       = {};
-                last_processed = g_seq.load(std::memory_order_acquire);
-                nav_request_reset();
+            clear = kClearRoute;
+        } else if (has_distance(prev)) {
+            if (!g_listing.load(std::memory_order_acquire) &&
+                now - g_unlisted_tick.load(std::memory_order_relaxed) >= kUnlistedClearTicks) {
+                LOGD("hud: the guidance lists no maneuver, clearing the HUD");
+                clear = kClearRoute;
+            } else if (now - g_guidance_tick.load(std::memory_order_relaxed) >= kQuietClearTicks) {
+                LOGD("hud: no guidance for %u s, clearing the HUD",
+                     static_cast<unsigned>(kQuietClearTicks * HUDLINK_TICK_MS / 1000));
+                clear = (prev.turn_event == kTurnDestination) ? kClearRoute : kClearKeepRoute;
             }
+        }
+        if (clear != kNoClear && send_clear(sync_bit)) {
+            g_have_guidance.store(false, std::memory_order_relaxed);
+            prev       = {};
+            last_processed = g_seq.load(std::memory_order_acquire);
+            nav_request_reset(clear == kClearKeepRoute);
         }
 
         // A failed send is not retried here and the connection is not
@@ -708,6 +755,18 @@ void hud_on_next_turn(const char *road_name,
     g_snapshot.turn_number = turn_number;
     seqlock_end();
     g_have_guidance.store(true, std::memory_order_relaxed);
+}
+
+void hud_on_guidance(uint32_t listed)
+{
+    const uint32_t now = g_tick.load(std::memory_order_relaxed);
+    g_guidance_tick.store(now, std::memory_order_relaxed);
+    if (listed > 0) {
+        g_listing.store(true, std::memory_order_relaxed);
+    } else if (g_listing.load(std::memory_order_relaxed)) {
+        g_unlisted_tick.store(now, std::memory_order_relaxed);
+        g_listing.store(false, std::memory_order_release);
+    }
 }
 
 void hud_on_distance(int32_t display_distance, uint32_t display_distance_unit)

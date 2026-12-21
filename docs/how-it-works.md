@@ -192,6 +192,18 @@ built-in navigation does, so the HUD doesn't time it out. The sender also
 clears the HUD at startup, because the HUD keeps its last frame across a
 restart, and whenever directions end.
 
+Directions can end in several ways, and the sender clears the HUD for each:
+
+- CarPlay stops giving directions or the session ends (the two status signals
+  above).
+- The guidance has listed no maneuver for 3 seconds: the route is over, or an
+  app that gives no directions, such as Waze, took over the turn-by-turn
+  session.
+- No guidance has come for 2 minutes. The iPhone can go quiet for a minute
+  while the car waits, so the route is kept and shown again when guidance
+  resumes, unless the HUD was showing the destination: after arriving, the
+  iPhone simply stops.
+
 The HUD's font can draw ASCII and two-byte UTF-8 characters, but it drops
 three-byte ones. With `VIETNAMESE=1`, Vietnamese letters with two diacritics
 are replaced with the closest letter the font has. Otherwise, road names are

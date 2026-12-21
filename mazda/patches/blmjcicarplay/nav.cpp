@@ -100,7 +100,8 @@ int32_t  g_emit_angle  = 0x7fffffff;
 int32_t  g_emit_number = 0x7fffffff;
 char     g_emit_road[256] = {0};
 // Set by the HUD sender after it clears the HUD (see nav_request_reset).
-std::atomic<bool> g_nav_reset_req{false};
+constexpr int kResetKeepRoute = 1, kResetAll = 2;
+std::atomic<int> g_nav_reset_req{0};
 
 // Maneuver types that describe the road the car is already on rather than a
 // maneuver to show: 0 NoTurn, 5 FollowRoad, 11 StartRoute,
@@ -146,6 +147,8 @@ int32_t  g_head_disp  = 0;   // the distance, as passed to hud_on_distance()
 uint32_t g_head_unit  = 0;   // its unit; 0 while there is none for this head
 // A maneuver of the current list has been shown, so the head belongs to it.
 bool     g_list_shown = false;
+// The latest guidance message listed no maneuver (only for the log).
+bool     g_unlisted   = false;
 
 // Maps a maneuver type and its junction fields to the HUD's turn event, side
 // and angle.
@@ -325,11 +328,18 @@ bool display_distance(int32_t dist, int32_t &disp, uint32_t &unit)
 
 // Called by the HUD sender after it clears the HUD. Without a reset, a route
 // started again would begin with the maneuver last passed on, which would be
-// dropped as unchanged and leave the HUD blank. The state belongs to the
-// msgrcv thread, so this only sets a flag and nav_on_devmgr_msg resets it.
-extern "C" void nav_request_reset(void)
+// dropped as unchanged and leave the HUD blank. With keep_route, the route
+// may carry on (the guidance only went quiet), so its maneuvers and head are
+// kept, and the next guidance message shows it again; otherwise they are
+// forgotten too. The state belongs to the msgrcv thread, so this only sets a
+// flag and nav_on_devmgr_msg resets it.
+extern "C" void nav_request_reset(bool keep_route)
 {
-    g_nav_reset_req.store(true, std::memory_order_relaxed);
+    const int want = keep_route ? kResetKeepRoute : kResetAll;
+    int cur = g_nav_reset_req.load(std::memory_order_relaxed);
+    while (cur < want &&
+           !g_nav_reset_req.compare_exchange_weak(cur, want, std::memory_order_relaxed)) {
+    }
 }
 
 extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
@@ -342,16 +352,20 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
     const uint8_t *b = static_cast<const uint8_t *>(msgp);
     uint32_t mt = (*reinterpret_cast<const uint32_t *>(b)) & 0xffff;
 
-    // The HUD was cleared: forget the selection and what was last passed on.
-    if (g_nav_reset_req.exchange(false, std::memory_order_relaxed)) {
+    // The HUD was cleared: forget what was last passed on and, unless the
+    // route may carry on, the route itself.
+    const int reset = g_nav_reset_req.exchange(0, std::memory_order_relaxed);
+    if (reset == kResetAll) {
         g_buf_count = 0; g_head_valid = false; g_head_unit = 0; g_list_shown = false;
+    }
+    if (reset) {
         g_emit_event = 0xffffffff; g_emit_side = 0xffffffff;
         g_emit_angle = 0x7fffffff; g_emit_number = 0x7fffffff;
         g_emit_road[0] = '\0';
-        // Forget the last distance too, so the next route's first maneuver
-        // waits for its own distance instead of showing this route's last
-        // one.
-        hud_on_distance(0, 0);
+        // Empty the sender's snapshot too, distance included, so nothing of
+        // the cleared maneuver can be drawn again and the next maneuver waits
+        // for its own distance.
+        hud_on_status(0);
     }
 
     if (mt == kMtManeuver) {
@@ -409,7 +423,14 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
     } else if (mt == kMtGuidance) {
         // maneuverList[0] is the index of the next maneuver.
         uint32_t cnt = read_u16(b, n, kManListCntOff);
-        if (cnt == 0) return;
+        hud_on_guidance(cnt);
+        if (cnt == 0) {
+            // No maneuver: the HUD sender clears the HUD if this lasts.
+            if (!g_unlisted) LOGD("nav GUIDE listed=0");
+            g_unlisted = true;
+            return;
+        }
+        g_unlisted = false;
         uint32_t head = read_u16(b, n, kManListOff);
         if (!g_head_valid || head != g_head) {
             g_head = head;

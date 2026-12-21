@@ -457,6 +457,90 @@ void test_new_list_waits_for_its_own_guidance()
     CHECK(wait_shown(HUD_RIGHT, "B1"));
 }
 
+// ---- When the phone stops guiding -----------------------------------------------
+
+// The times run.sh builds with (HUDLINK_UNLISTED_CLEAR_MS and
+// HUDLINK_QUIET_CLEAR_MS), in ticks.
+constexpr int kUnlisted = HUDLINK_UNLISTED_CLEAR_MS / HUDLINK_TICK_MS;
+constexpr int kQuiet    = HUDLINK_QUIET_CLEAR_MS / HUDLINK_TICK_MS;
+
+// Shows "Main St" and "Oak Ave" as maneuvers 1 and 2, with 1 on the HUD.
+void show_a_route()
+{
+    route({Man{1, kLeft, "Main St"}, Man{2, kRight, "Oak Ave"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+}
+
+void test_hud_clears_when_the_guidance_lists_no_maneuver()
+{
+    // What Waze sends when it takes over the turn-by-turn session: guidance
+    // with no maneuver in it, and nothing after that.
+    show_a_route();
+    guidance(0, 0, 0);
+    CHECK(wait_clear(kUnlisted + 20));
+    size_t n = frame_count();
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_LEFT));
+}
+
+void test_brief_guidance_without_a_maneuver_is_ignored()
+{
+    show_a_route();
+    guidance(0, 0, 0);
+    sleep_ticks(kUnlisted / 3);
+    guidance(1, 300);
+    size_t n = frame_count();
+    sleep_ticks(2 * kUnlisted);
+    std::vector<Frame> f = frames();
+    for (size_t i = n; i < f.size(); ++i) CHECK(!is_clear(f[i]));
+}
+
+void test_hud_keeps_the_route_while_the_guidance_pauses()
+{
+    // The iPhone can be quiet for a minute while the car waits at a light.
+    show_a_route();
+    sleep_ticks(kQuiet * 2 / 3);
+    CHECK(last().icon == HUD_LEFT && last().road == "Main St");
+}
+
+void test_hud_clears_when_the_guidance_goes_quiet_and_comes_back()
+{
+    show_a_route();
+    CHECK(wait_clear(kQuiet + 20));
+
+    // The route carries on: the next guidance message shows it again.
+    guidance(2, 300);
+    CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
+}
+
+void test_quiet_after_arriving_forgets_the_route()
+{
+    // After arriving, the iPhone stops sending guidance.
+    route({Man{1, kLeft, "Main St"}, Man{2, kArriveRight, "Home"}});
+    guidance(2, 30);
+    CHECK(wait_shown(HUD_DESTINATION_RIGHT, "Home"));
+    CHECK(wait_clear(kQuiet + 20));
+
+    // A late guidance message for the old route does not bring it back.
+    size_t n = frame_count();
+    guidance(2, 10);
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_DESTINATION_RIGHT));
+}
+
+void test_late_guidance_after_navigation_ended_is_ignored()
+{
+    show_a_route();
+    hud_request_clear();   // CarPlay stopped giving directions
+    CHECK(wait_clear());
+
+    size_t n = frame_count();
+    guidance(2, 100);
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_RIGHT));
+}
+
 // ---- Runner --------------------------------------------------------------------
 
 struct Test {
@@ -480,6 +564,12 @@ const Test kTests[] = {
     TEST(maneuver_named_before_it_arrives_is_shown_with_its_distance),
     TEST(guidance_before_the_list_at_route_start),
     TEST(new_list_waits_for_its_own_guidance),
+    TEST(hud_clears_when_the_guidance_lists_no_maneuver),
+    TEST(brief_guidance_without_a_maneuver_is_ignored),
+    TEST(hud_keeps_the_route_while_the_guidance_pauses),
+    TEST(hud_clears_when_the_guidance_goes_quiet_and_comes_back),
+    TEST(quiet_after_arriving_forgets_the_route),
+    TEST(late_guidance_after_navigation_ended_is_ignored),
 };
 
 // Starts the sender, as arming navigation does, and waits for its start-up
