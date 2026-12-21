@@ -169,6 +169,13 @@ static size_t normalize_vn(const char *src, char *dst, size_t dst_sz)
 // to connect would fail and get no HUD.
 constexpr const char *kBusName = "com.jci.carplay.hud";
 
+// How often the sender sends the current frame again, in milliseconds: the
+// built-in navigation's rate. The tests (tests/bridge) are built with a
+// shorter interval.
+#ifndef HUDLINK_TICK_MS
+#define HUDLINK_TICK_MS 500
+#endif
+
 // ---- HUD icons ---------------------------------------------------------------
 //
 // The turn icon codes the HUD understands (NaviTurns in headunit's hud.h).
@@ -494,7 +501,7 @@ void sender_teardown()
 void *ticker_main(void *)
 {
     while (!g_stop.load(std::memory_order_relaxed)) {
-        usleep(500 * 1000);   // the built-in navigation's rate
+        usleep(HUDLINK_TICK_MS * 1000);
         g_tick.fetch_add(1, std::memory_order_relaxed);
         g_cv.notify_one();
     }

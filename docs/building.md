@@ -40,7 +40,14 @@ make -C mazda M3TOOLCHAIN=/path/to/m3-toolchain UNITS=imperial
 tools/test.sh
 ```
 
-This runs the USB scripts against a fake head unit using BusyBox, the same
+This first tests the bridge itself: `tests/bridge/run.sh` builds the decoder
+and the HUD sender with this machine's own C++ compiler (`c++`, or `CXX`), with
+the head unit's libraries replaced by fakes that record every HUD frame, and
+feeds them route guidance messages laid out as on the head unit. The tests
+cover picking the maneuver to show, the icons, the distances in both unit
+systems, the keep-alive and clearing the HUD.
+
+It then runs the USB scripts against a fake head unit using BusyBox, the same
 shell and tools the real head unit has. The tests cover each refusal, install,
 update, uninstall back to the original bytes, writes that fail halfway, the off
 switch, Save logs and its backup, and the launcher.
@@ -69,8 +76,9 @@ usb/
 tools/
   Dockerfile, build.sh       the pinned build container and the build script
   make-usb.sh                assembles the USB files in dist/usb/
-  test.sh                    runs the tests in a container
+  test.sh                    runs all the tests
 tests/                       the fake head unit tests and their fixtures
+  bridge/                    the bridge's tests, with fake head unit libraries
 docs/                        the install guide, background, internals and this page
 ```
 

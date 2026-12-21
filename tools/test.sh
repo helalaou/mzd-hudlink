@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The HUDLink authors (see AUTHORS).
 #
-# Runs the USB scripts' tests (tests/run.sh) in the test container
-# (tests/Dockerfile).
+# Runs all the tests: the bridge's (tests/bridge/run.sh), built with this
+# machine's own C++ compiler, then the USB scripts' (tests/run.sh) in the test
+# container (tests/Dockerfile).
 #
 #   tools/test.sh [--factory DIR]
 #
 # --factory DIR is passed on to tests/run.sh (see there); the folder is
-# mounted read-only. HUDLINK_TEST_IMAGE names another image.
+# mounted read-only. HUDLINK_TEST_IMAGE names another image, and CXX another
+# compiler.
 set -euo pipefail
 
 tools=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +29,8 @@ while [ $# -gt 0 ]; do
     *) args+=("$1"); shift ;;
   esac
 done
+
+bash "${repo}/tests/bridge/run.sh"
 
 if ! docker image inspect "$image" > /dev/null 2>&1; then
   echo "Building the ${image} image..."

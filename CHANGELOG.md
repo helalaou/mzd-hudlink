@@ -22,8 +22,9 @@ Maps, with the navigation SD card inserted.
   Install is run again.
 - **Diagnostic build** (`make diag`) that keeps a detailed log on the head unit.
 - **Tooling:** a pinned build container (`tools/build.sh`), a script that
-  assembles the USB files (`tools/make-usb.sh`), and tests that run the USB
-  scripts on a fake head unit (`tools/test.sh`).
+  assembles the USB files (`tools/make-usb.sh`), and tests (`tools/test.sh`)
+  that run the USB scripts on a fake head unit and the bridge's decoder and HUD
+  sender against fake head unit libraries.
 
 ### Changed
 

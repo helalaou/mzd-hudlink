@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The HUDLink authors (see AUTHORS).
+//
+// Tests for the bridge's decoder (nav.cpp) and HUD sender (hud/hud_send.cpp).
+// They run on the build machine, not on the head unit: tests/bridge/run.sh
+// builds them with the machine's own C++ compiler.
+//
+// Both files are compiled unchanged. The OEM functions they call (see oem/)
+// are replaced by the fakes below, which record every message sent to the
+// HUD, and the tests feed nav_on_devmgr_msg() device manager messages laid
+// out as on the head unit (see nav.cpp). Each test runs in a process of its
+// own, so it starts with a fresh bridge, as jciCARPLAY does. run.sh builds
+// with much shorter times than the head unit uses (see kTick below), so the
+// timed behaviour takes a fraction of a second to test.
+//
+//   bridge_test              run every test
+//   bridge_test NAME...      run the named tests
+
+#include "patch.h"
+#include "hud/hud_send.h"
+#include "oem/libjcivbsnaviclient.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+bool       g_enabled = true;
+std::FILE *g_logf    = nullptr;
+
+// ---- The fake OEM libraries ----------------------------------------------------
+
+namespace {
+
+// One HUD update: the icon message (SetHUDDisplayMsgReq) and the road name
+// message (SetHUD_Display_Msg2) that the sender always sends together.
+struct Frame {
+    unsigned    icon;
+    unsigned    dist;   // distanceValue, the distance times 10
+    unsigned    unit;   // HUD distance unit: 1 m, 2 mi, 3 km, 5 ft
+    unsigned    sync;   // text_ID3, the sync bit of the icon message
+    std::string road;
+};
+
+std::mutex         g_mu;
+std::vector<Frame> g_frames;           // every complete update, oldest first
+Frame              g_pending;          // an icon message waiting for its road name
+bool               g_have_pending = false;
+int                g_refused = 0;      // messages refused while g_refuse is set
+std::atomic<bool>  g_refuse{false};    // refuse every message, like a bus that is down
+std::atomic<int>   g_connect_fails{0}; // refuse this many bus connections
+std::atomic<int>   g_connects{0};      // connection attempts
+
+} // namespace
+
+void *JCIDBUS_conn_create(void *, int)
+{
+    static int conn;
+    return &conn;
+}
+
+int JCIDBUS_conn_connect(void *, const char *, int, void *)
+{
+    g_connects++;
+    if (g_connect_fails.load() > 0) { g_connect_fails--; return 0; }
+    return 1;
+}
+
+int  JCIDBUS_worker_start(void *)    { return 0; }
+void JCIDBUS_worker_stop(void *)     {}
+void JCIDBUS_conn_disconnect(void *) {}
+void JCIDBUS_conn_free(void *)       {}
+
+int VBS_NAVI_SetHUDDisplayMsgReq(void *, VbsNaviHudDisplay *d, void *, void *, void *)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_refuse) { g_refused++; return -1; }
+    g_pending = Frame{d->nextManeuverInfo, d->distanceValue, d->distanceUnit,
+                      d->text_ID3, std::string()};
+    g_have_pending = true;
+    return 0;
+}
+
+int VBS_NAVI_TMC_SetHUD_Display_Msg2(void *, VbsNaviHudMsg2 *m, void *, void *, void *)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_refuse) { g_refused++; return -1; }
+    if (!g_have_pending) {
+        std::fprintf(stderr, "road name sent without an icon message\n");
+        std::abort();
+    }
+    g_pending.road = m->guidancePointName ? m->guidancePointName : "(null)";
+    g_frames.push_back(g_pending);
+    g_have_pending = false;
+    return 0;
+}
+
+int VBS_NAVI_GetHUDStatus(void *conn, void *cb, void *user)
+{
+    // The car has a HUD.
+    reinterpret_cast<void (*)(void *, unsigned char, void *)>(cb)(conn, 1, user);
+    return 0;
+}
+
+// ---- Helpers -------------------------------------------------------------------
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond)                                                            \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            std::fprintf(stderr, "    %s:%d: CHECK(%s) failed\n", __FILE__,    \
+                         __LINE__, #cond);                                     \
+            g_failures++;                                                      \
+        }                                                                      \
+    } while (0)
+
+// The keep-alive interval the tests are built with (HUDLINK_TICK_MS in
+// run.sh). Waits below are given in ticks.
+constexpr int kTick = HUDLINK_TICK_MS;
+
+void sleep_ticks(int ticks) { usleep(static_cast<useconds_t>(ticks * kTick) * 1000); }
+
+std::vector<Frame> frames()
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_frames;
+}
+
+size_t frame_count() { return frames().size(); }
+
+// Waits up to `ticks` keep-alive ticks for `pred` to hold.
+bool wait_for(const std::function<bool()> &pred, int ticks = 50)
+{
+    for (int waited = 0; waited <= ticks * kTick; waited += 1) {
+        if (pred()) return true;
+        usleep(1000);
+    }
+    return pred();
+}
+
+// The latest update, or an empty Frame if there is none.
+Frame last()
+{
+    std::vector<Frame> f = frames();
+    return f.empty() ? Frame{0, 0, 0, 0, std::string()} : f.back();
+}
+
+bool is_clear(const Frame &f) { return f.icon == 0 && f.dist == 0 && f.road == " "; }
+
+// Waits for the HUD to show a frame with this icon and road name.
+bool wait_shown(unsigned icon, const char *road, int ticks = 50)
+{
+    return wait_for([&]() { Frame f = last(); return f.icon == icon && f.road == road; },
+                    ticks);
+}
+
+// Waits for the HUD to be cleared.
+bool wait_clear(int ticks = 50)
+{
+    return wait_for([&]() { return is_clear(last()); }, ticks);
+}
+
+// True if any update from `from` on shows this icon.
+bool shown_since(size_t from, unsigned icon)
+{
+    std::vector<Frame> f = frames();
+    for (size_t i = from; i < f.size(); ++i) if (f[i].icon == icon) return true;
+    return false;
+}
+
+void put32(std::vector<uint8_t> &b, int off, uint32_t v) { std::memcpy(&b[off], &v, 4); }
+void put16(std::vector<uint8_t> &b, int off, uint16_t v) { std::memcpy(&b[off], &v, 2); }
+void putstr(std::vector<uint8_t> &b, int off, const char *s)
+{
+    if (s) std::strncpy(reinterpret_cast<char *>(&b[off]), s, 256);
+}
+
+// A maneuver of the route, as the iPhone describes it (see nav.cpp).
+struct Man {
+    uint32_t    idx;
+    uint32_t    type;         // maneuverType (CPManeuverType)
+    const char *road;         // afterManeuverRoadName
+    const char *desc;         // maneuverDesc, the instruction text
+    uint32_t    drive_side;   // 0 right-hand traffic, 1 left-hand traffic
+    uint32_t    junction;     // junctionType: 1 roundabout
+    int16_t     exit_angle;   // junctionElementExitAngle, degrees
+};
+
+// Delivers a maneuver message (0x8059, 840 bytes).
+void maneuver(const Man &m)
+{
+    std::vector<uint8_t> b(840, 0);
+    put32(b, 0x00, 0x8059);
+    put32(b, 0x1c, 0x3ff);                     // validInfo
+    put32(b, 0x20, m.idx << 16);
+    putstr(b, 0x24, m.desc);
+    put32(b, 0x124, m.desc ? static_cast<uint32_t>(std::strlen(m.desc)) : 0);
+    put32(b, 0x128, m.type);
+    putstr(b, 0x12c, m.road);
+    put32(b, 0x33c, m.drive_side);
+    put32(b, 0x340, m.junction);
+    put16(b, 0x346, static_cast<uint16_t>(m.exit_angle));
+    nav_on_devmgr_msg(b.data(), static_cast<long>(b.size()));
+}
+
+// Delivers a guidance message (0x8058, 1628 bytes): the next maneuver is
+// `head`, `metres` away; `listed` is the number of entries in maneuverList.
+void guidance(uint32_t head, uint32_t metres, uint32_t listed = 1)
+{
+    std::vector<uint8_t> b(1628, 0);
+    put32(b, 0x000, 0x8058);
+    put32(b, 0x34c, metres);
+    put16(b, 0x458, static_cast<uint16_t>(head));
+    put16(b, 0x656, static_cast<uint16_t>(listed));
+    nav_on_devmgr_msg(b.data(), static_cast<long>(b.size()));
+}
+
+// Maneuver types (CPManeuverType) and HUD icons used below.
+constexpr uint32_t kStartRoute = 11, kFollowRoad = 5, kLeft = 1, kRight = 2,
+                   kStraight = 3, kArriveRight = 25, kRoundaboutExit2 = 29;
+constexpr unsigned HUD_STRAIGHT = 1, HUD_LEFT = 2, HUD_RIGHT = 3,
+                   HUD_DESTINATION_RIGHT = 34;
+
+// The start of a route: "start route" (index 0) and the maneuvers after it.
+void route(const std::vector<Man> &rest)
+{
+    maneuver(Man{0, kStartRoute, "", "Head north"});
+    for (const Man &m : rest) maneuver(m);
+}
+
+// The distance a HUD frame shows for a number of metres, in the units this
+// test build uses.
+struct Shown { unsigned dist, unit; };
+#if HUDLINK_IMPERIAL
+// Feet to the nearest 10 below 0.1 mile, then miles to one decimal place.
+const Shown k300m = {2, 2};       // 0.19 mi -> 0.2 mi
+const Shown k1234m = {8, 2};      // 0.77 mi -> 0.8 mi
+const Shown k100m = {3300, 5};    // 328 ft -> 330 ft
+#else
+// Metres below 1 km, then kilometres to one decimal place.
+const Shown k300m = {3000, 1};
+const Shown k1234m = {12, 3};
+const Shown k100m = {1000, 1};
+#endif
+
+bool shows(const Frame &f, const Shown &s) { return f.dist == s.dist && f.unit == s.unit; }
+
+// ---- Tests ---------------------------------------------------------------------
+
+// The sender has cleared the HUD at start-up (see start_sender).
+
+void test_first_turn_waits_for_its_distance()
+{
+    route({Man{1, kLeft, "Main St"}});
+    sleep_ticks(5);
+    // No guidance message yet, so nothing is drawn: drawing now would show
+    // "0 m".
+    CHECK(frame_count() == 1);
+
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    CHECK(shows(last(), k300m));
+}
+
+void test_distance_units()
+{
+    route({Man{1, kRight, "Oak Ave"}});
+    guidance(1, 1234);
+    CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
+    CHECK(shows(last(), k1234m));
+    guidance(1, 100);
+    CHECK(wait_for([]() { return shows(last(), k100m); }));
+}
+
+void test_new_maneuver_makes_the_hud_redraw()
+{
+    route({Man{1, kLeft, "Main St"}, Man{2, kRight, "Oak Ave"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    unsigned first = last().sync;
+
+    // A distance update keeps the sync bit.
+    guidance(1, 100);
+    CHECK(wait_for([]() { return shows(last(), k100m); }));
+    CHECK(last().sync == first);
+
+    // The next maneuver changes it.
+    guidance(2, 300);
+    CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
+    CHECK(last().sync != first);
+}
+
+void test_keep_alive_repeats_the_frame()
+{
+    route({Man{1, kLeft, "Main St"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    size_t n = frame_count();
+    sleep_ticks(6);
+    std::vector<Frame> f = frames();
+    CHECK(f.size() >= n + 3);
+    for (size_t i = n; i < f.size(); ++i)
+        CHECK(f[i].icon == HUD_LEFT && f[i].road == "Main St" && shows(f[i], k300m));
+}
+
+void test_road_name_falls_back_to_the_instruction()
+{
+    route({Man{1, kLeft, "", "Turn left at the lights"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Turn left at the lights"));
+}
+
+void test_icons()
+{
+    route({Man{1, kStraight, "A"},
+           Man{2, kArriveRight, "B"},
+           Man{3, kRoundaboutExit2, "C", "", 0, 1, 90},     // right-hand traffic
+           Man{4, kRoundaboutExit2, "D", "", 0, 1, 0},
+           Man{5, kRoundaboutExit2, "E", "", 0, 1, -90}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_STRAIGHT, "A"));
+    guidance(2, 300);
+    CHECK(wait_shown(HUD_DESTINATION_RIGHT, "B"));
+    // Roundabout icons (37..48 for right-hand traffic) follow the exit
+    // angle, as checked on the HUD: right 40, straight on 43, left 46.
+    guidance(3, 300);
+    CHECK(wait_shown(40, "C"));
+    guidance(4, 300);
+    CHECK(wait_shown(43, "D"));
+    guidance(5, 300);
+    CHECK(wait_shown(46, "E"));
+}
+
+void test_clear_on_request_stops_the_keep_alive()
+{
+    route({Man{1, kLeft, "Main St"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+
+    hud_request_clear();
+    CHECK(wait_clear());
+    size_t n = frame_count();
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_LEFT));
+}
+
+void test_same_route_again_after_a_clear()
+{
+    route({Man{1, kLeft, "Main St"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    hud_request_clear();
+    CHECK(wait_clear());
+
+    // The same route started again begins with the same maneuver, which must
+    // not be dropped as unchanged.
+    route({Man{1, kLeft, "Main St"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+}
+
+// ---- Runner --------------------------------------------------------------------
+
+struct Test {
+    const char *name;
+    void (*fn)();
+};
+
+#define TEST(name) { #name, test_##name }
+const Test kTests[] = {
+    TEST(first_turn_waits_for_its_distance),
+    TEST(distance_units),
+    TEST(new_maneuver_makes_the_hud_redraw),
+    TEST(keep_alive_repeats_the_frame),
+    TEST(road_name_falls_back_to_the_instruction),
+    TEST(icons),
+    TEST(clear_on_request_stops_the_keep_alive),
+    TEST(same_route_again_after_a_clear),
+};
+
+// Starts the sender, as arming navigation does, and waits for its start-up
+// clear.
+void start_sender()
+{
+    hud_send_start();
+    if (!wait_clear()) {
+        std::fprintf(stderr, "    the sender did not clear the HUD at start-up\n");
+        g_failures++;
+    }
+}
+
+// Runs one test in a child process. Returns true if it passed.
+bool run(const Test &t)
+{
+    std::fflush(nullptr);
+    pid_t pid = fork();
+    if (pid < 0) { std::perror("fork"); return false; }
+    if (pid == 0) {
+        g_logf = std::tmpfile();
+        alarm(30);                       // a hung test fails instead of blocking
+        start_sender();
+        t.fn();
+        if (g_failures && g_logf) {
+            std::fprintf(stderr, "    bridge log:\n");
+            std::rewind(g_logf);
+            char line[1024];
+            while (std::fgets(line, sizeof(line), g_logf)) std::fprintf(stderr, "      %s", line);
+        }
+        std::fflush(nullptr);
+        // _exit: the sender thread is still running, so the process must not
+        // run static destructors.
+        _exit(g_failures ? 1 : 0);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (WIFSIGNALED(status))
+        std::fprintf(stderr, "    killed by signal %d\n", WTERMSIG(status));
+    std::printf("%s %s\n", ok ? "PASS" : "FAIL", t.name);
+    return ok;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    int passed = 0, failed = 0;
+    for (const Test &t : kTests) {
+        bool wanted = argc < 2;
+        for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], t.name) == 0) wanted = true;
+        if (!wanted) continue;
+        (run(t) ? passed : failed)++;
+    }
+    std::printf("%d passed, %d failed\n", passed, failed);
+    return failed ? 1 : 0;
+}
