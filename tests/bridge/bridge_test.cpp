@@ -369,6 +369,94 @@ void test_same_route_again_after_a_clear()
     CHECK(wait_shown(HUD_LEFT, "Main St"));
 }
 
+// ---- Picking the maneuver to show ------------------------------------------------
+
+void test_context_entries_before_the_first_turn()
+{
+    // Google Maps can start a route with "follow the road" entries, which are
+    // not shown; the guidance head then names the first of them.
+    route({Man{1, kFollowRoad, "Main St"},
+           Man{2, kFollowRoad, "Main St"},
+           Man{3, kRight, "Oak Ave"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
+}
+
+// A long route, sent the way the iPhone sends it: a few maneuvers at a time,
+// ahead of the car (see the car logs described in nav.cpp).
+void test_long_route_sent_a_few_at_a_time()
+{
+    const int kLength = 300;
+    std::vector<std::string> roads;
+    for (int i = 0; i <= kLength; ++i) roads.push_back("Road " + std::to_string(i));
+    auto send = [&](int i) {
+        maneuver(Man{static_cast<uint32_t>(i), (i % 2) ? kLeft : kRight, roads[i].c_str()});
+    };
+    maneuver(Man{0, kStartRoute, "", "Head north"});
+    for (int i = 1; i <= 4; ++i) send(i);
+    for (int head = 1; head <= kLength; ++head) {
+        guidance(head, 300);
+        if (head + 4 <= kLength) send(head + 4);
+        if (head % 50 == 0 || head == kLength) {
+            CHECK(wait_shown((head % 2) ? HUD_LEFT : HUD_RIGHT, roads[head].c_str()));
+        }
+    }
+}
+
+void test_maneuver_sent_again_replaces_its_copy()
+{
+    route({Man{1, kLeft, "Road 1"}, Man{2, kLeft, "Road 2"}, Man{3, kLeft, "Road 3"},
+           Man{4, kRight, "Road 4"}, Man{5, kLeft, "Road 5"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Road 1"));
+
+    // The iPhone updates maneuver 3 on its own.
+    maneuver(Man{3, kRight, "Road 3, updated"});
+    guidance(3, 300);
+    CHECK(wait_shown(HUD_RIGHT, "Road 3, updated"));
+    // The rest of the list is still there.
+    guidance(4, 300);
+    CHECK(wait_shown(HUD_RIGHT, "Road 4"));
+}
+
+void test_maneuver_named_before_it_arrives_is_shown_with_its_distance()
+{
+    // Parked at the start of a route, the guidance message can come first,
+    // and the next one may be a minute away.
+    maneuver(Man{0, kStartRoute, "", "Head north"});
+    guidance(1, 300);
+    sleep_ticks(3);
+    maneuver(Man{1, kLeft, "Main St"});
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    CHECK(shows(last(), k300m));
+}
+
+void test_guidance_before_the_list_at_route_start()
+{
+    // The iPhone can name the next maneuver before it sends the list.
+    guidance(1, 300);
+    route({Man{1, kLeft, "Main St"}});
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    CHECK(shows(last(), k300m));
+}
+
+void test_new_list_waits_for_its_own_guidance()
+{
+    route({Man{1, kLeft, "A1"}, Man{2, kLeft, "A2"}, Man{3, kLeft, "A3"}});
+    guidance(3, 300);
+    CHECK(wait_shown(HUD_LEFT, "A3"));
+    size_t n = frame_count();
+
+    // A recalculated route. Its indexes are positions in the new list, so
+    // the old head says nothing about it.
+    route({Man{1, kRight, "B1"}, Man{2, kRight, "B2"}, Man{3, kRight, "B3"}});
+    sleep_ticks(5);
+    CHECK(!shown_since(n, HUD_RIGHT));
+
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_RIGHT, "B1"));
+}
+
 // ---- Runner --------------------------------------------------------------------
 
 struct Test {
@@ -386,6 +474,12 @@ const Test kTests[] = {
     TEST(icons),
     TEST(clear_on_request_stops_the_keep_alive),
     TEST(same_route_again_after_a_clear),
+    TEST(context_entries_before_the_first_turn),
+    TEST(long_route_sent_a_few_at_a_time),
+    TEST(maneuver_sent_again_replaces_its_copy),
+    TEST(maneuver_named_before_it_arrives_is_shown_with_its_distance),
+    TEST(guidance_before_the_list_at_route_start),
+    TEST(new_list_waits_for_its_own_guidance),
 };
 
 // Starts the sender, as arming navigation does, and waits for its start-up

@@ -14,15 +14,19 @@
 //   0x8059  maneuver  one per maneuver of the current route, 840 bytes
 //   0x8058  guidance  route status, 1628 bytes
 //
-// The iPhone sends the maneuver list again from the start (index 0, "start
-// route") every time it recalculates, so a maneuver's index is its position
-// in the latest list, not a stable id. The guidance message carries
-// maneuverList[0], the index of the next maneuver, and that is what picks
-// the maneuver to show. Maneuvers of the current list are buffered (index 0
-// and context entries left out, see is_context_type) and the HUD shows the
-// buffered one whose index matches the guidance head, or head + 1 when the
-// head is a context entry. If the head is not buffered yet, because a new
-// list is still arriving, the HUD keeps what it shows.
+// A route's maneuvers come as a list that starts at index 0 ("start route").
+// The iPhone sends the list a few maneuvers at a time as the car goes along
+// (two to four at a time in the car's logs), and sends a new list from index
+// 0 whenever it recalculates. So a maneuver's index is its position in the
+// latest list, not a stable id, and a maneuver sent again with the same index
+// replaces the earlier copy. The guidance message carries maneuverList[0],
+// the index of the next maneuver (the head), and that is what picks the
+// maneuver to show: the buffered maneuver with the lowest index at or after
+// the head. Index 0 and context entries are not buffered (see
+// is_context_type), so when the head is a context entry the maneuver after it
+// is shown. If nothing at or after the head is buffered yet, the HUD keeps
+// what it shows, and the maneuver is shown, with the head's distance, as soon
+// as it arrives.
 //
 // Maneuver message layout (offsets from the start of the message, found by
 // disassembling the ipoddev producer on firmware 74.00.324):
@@ -89,12 +93,6 @@ constexpr uint32_t EV_DEPART = 1, EV_NAME_CHANGE = 2, EV_SLIGHT = 3, EV_TURN = 4
                    EV_FERRY = 16, EV_DEST = 19;
 constexpr uint32_t SIDE_LEFT = 1, SIDE_RIGHT = 2, SIDE_NONE = 3;
 
-// What the HUD shows now. The HUD sender repeats it twice a second.
-uint32_t g_disp_event  = EV_STRAIGHT;
-uint32_t g_disp_side   = SIDE_NONE;
-int32_t  g_disp_angle  = 0;
-int32_t  g_disp_number = 0;
-char     g_disp_road[256] = {0};
 // What was last passed to the HUD sender, to send only changes.
 uint32_t g_emit_event  = 0xffffffff;
 uint32_t g_emit_side   = 0xffffffff;
@@ -122,22 +120,32 @@ struct Maneuver {
 
 // One maneuver of the current list that can be shown.
 struct BufManeuver {
+    uint32_t idx;         // its index in the list, matched against the guidance head
     uint32_t mtype;
-    uint32_t idx;         // index in the list as sent; matched against the guidance
-                          // head (g_buf skips entries, so this is not the array index)
     uint32_t validInfo;
     Maneuver mv;
-    char     road[256];
-    char     desc[256];   // instruction text, shown when the road name is empty
+    char     label[256];  // the road name, or the instruction text when Apple
+                          // leaves the road name empty
 };
-constexpr int kMaxBurst = 48;          // the longest list seen had 33 maneuvers
-BufManeuver g_buf[kMaxBurst];
+
+// The maneuvers of the current list that can be shown, in no particular
+// order. A list grows as the drive goes on, since the iPhone sends it a few
+// maneuvers at a time. 256 is far more than are ever ahead of the car; when
+// the buffer is full, a maneuver the car has passed makes room (see
+// buf_slot).
+constexpr int kMaxBuf = 256;
+BufManeuver g_buf[kMaxBuf];
 int         g_buf_count = 0;
-uint32_t    g_prev_idx  = 0xffffffff;
-// The last guidance head, so that a new maneuver list can show the same
-// maneuver again before the next guidance message arrives.
-uint32_t    g_last_head       = 0;
-bool        g_last_head_valid = false;
+
+// The latest guidance head of the current list, and the distance to it. They
+// are kept so that a maneuver that arrives after the guidance message naming
+// it is shown at once, with its distance.
+uint32_t g_head       = 0;
+bool     g_head_valid = false;
+int32_t  g_head_disp  = 0;   // the distance, as passed to hud_on_distance()
+uint32_t g_head_unit  = 0;   // its unit; 0 while there is none for this head
+// A maneuver of the current list has been shown, so the head belongs to it.
+bool     g_list_shown = false;
 
 // Maps a maneuver type and its junction fields to the HUD's turn event, side
 // and angle.
@@ -218,50 +226,100 @@ uint32_t read_u16(const uint8_t *b, long n, int off)
     return *reinterpret_cast<const uint16_t *>(b + off);
 }
 
-// The buffered maneuver for a guidance head: the one with that index, or the
-// next one when the head is a context entry (those are not buffered).
-// Returns its position in g_buf, or -1 if neither is buffered yet.
-int select_by_head(uint32_t head)
+// The position in g_buf of the maneuver with this index, or -1.
+int buf_find(uint32_t idx)
 {
-    for (int i = 0; i < g_buf_count; ++i) if (g_buf[i].idx == head)     return i;
-    for (int i = 0; i < g_buf_count; ++i) if (g_buf[i].idx == head + 1) return i;
+    for (int i = 0; i < g_buf_count; ++i) if (g_buf[i].idx == idx) return i;
     return -1;
 }
 
-// Shows g_buf[sel] and passes it to the HUD sender if it differs from what
-// was last passed.
+// Where to store the maneuver with this index: over an earlier copy of it, in
+// a free slot, or, when the buffer is full, over the lowest index if the car
+// has passed it. Returns -1 if there is no room.
+int buf_slot(uint32_t idx)
+{
+    int i = buf_find(idx);
+    if (i >= 0) return i;
+    if (g_buf_count < kMaxBuf) return g_buf_count++;
+    int low = 0;
+    for (int k = 1; k < g_buf_count; ++k) if (g_buf[k].idx < g_buf[low].idx) low = k;
+    return (g_head_valid && g_buf[low].idx < g_head) ? low : -1;
+}
+
+// The maneuver to show for a guidance head: the buffered one with the lowest
+// index at or after the head. The head itself is not buffered when it is a
+// context entry (a route can start with one or two), and then the maneuver
+// after it is shown. Returns its position in g_buf, or -1 if none is buffered
+// yet.
+int select_by_head(uint32_t head)
+{
+    int best = -1;
+    for (int i = 0; i < g_buf_count; ++i) {
+        if (g_buf[i].idx >= head && (best < 0 || g_buf[i].idx < g_buf[best].idx)) best = i;
+    }
+    return best;
+}
+
+// Passes g_buf[sel] to the HUD sender if it differs from what was last
+// passed.
 void emit_selection(int sel)
 {
-    if (sel < 0 || sel >= g_buf_count) return;
     const BufManeuver &im = g_buf[sel];
-    // The road name of this maneuver, never of a later one. Apple leaves it
-    // empty for many turns; show the instruction text then.
-    const char *road = im.road[0] ? im.road : im.desc;
-
-    g_disp_event  = im.mv.event;
-    g_disp_side   = im.mv.side;
-    g_disp_angle  = im.mv.angle;
-    g_disp_number = im.mv.number;
-    strncpy(g_disp_road, road, sizeof(g_disp_road) - 1);
-    g_disp_road[sizeof(g_disp_road) - 1] = '\0';
-
-    LOGD("nav PICK sel=%d/%d idx=%u type=%u vi=%u ev=%u side=%u ang=%d num=%d road=\"%s\"",
-         sel, g_buf_count, im.idx, im.mtype, im.validInfo,
-         g_disp_event, g_disp_side, g_disp_angle, g_disp_number, g_disp_road);
-
-    if (g_disp_event != g_emit_event || g_disp_side != g_emit_side ||
-        g_disp_angle != g_emit_angle || g_disp_number != g_emit_number ||
-        strcmp(g_disp_road, g_emit_road) != 0) {
-        g_emit_event = g_disp_event; g_emit_side = g_disp_side;
-        g_emit_angle = g_disp_angle; g_emit_number = g_disp_number;
-        strncpy(g_emit_road, g_disp_road, sizeof(g_emit_road) - 1);
-        g_emit_road[sizeof(g_emit_road) - 1] = '\0';
-        LOGD("nav HUD: event=%u side=%u angle=%d number=%d road=\"%s\"",
-             g_disp_event, g_disp_side, g_disp_angle, g_disp_number, g_disp_road);
-        hud_on_status(1);
-        hud_on_next_turn(g_disp_road[0] ? g_disp_road : " ",
-                         g_disp_side, g_disp_event, g_disp_angle, g_disp_number);
+    if (im.mv.event == g_emit_event && im.mv.side == g_emit_side &&
+        im.mv.angle == g_emit_angle && im.mv.number == g_emit_number &&
+        strcmp(im.label, g_emit_road) == 0) {
+        return;
     }
+    g_emit_event = im.mv.event; g_emit_side = im.mv.side;
+    g_emit_angle = im.mv.angle; g_emit_number = im.mv.number;
+    strncpy(g_emit_road, im.label, sizeof(g_emit_road) - 1);
+    g_emit_road[sizeof(g_emit_road) - 1] = '\0';
+    LOGD("nav HUD: idx=%u type=%u vi=0x%x event=%u side=%u angle=%d number=%d road=\"%s\"",
+         im.idx, im.mtype, im.validInfo, im.mv.event, im.mv.side, im.mv.angle,
+         im.mv.number, im.label);
+    hud_on_status(1);
+    hud_on_next_turn(im.label[0] ? im.label : " ",
+                     im.mv.side, im.mv.event, im.mv.angle, im.mv.number);
+}
+
+// Shows the maneuver for the current head, with the head's distance, once it
+// is buffered. Until then the HUD keeps what it shows.
+void show_head(void)
+{
+    if (!g_head_valid) return;
+    int sel = select_by_head(g_head);
+    if (sel < 0) return;
+    g_list_shown = true;
+    emit_selection(sel);
+    if (g_head_unit) hud_on_distance(g_head_disp, g_head_unit);
+}
+
+// Converts a guidance distance in metres to what the HUD sender takes: the
+// value to show times 1000, in an Android Auto unit (see hud_on_distance).
+// Returns false for a distance that is not shown.
+bool display_distance(int32_t dist, int32_t &disp, uint32_t &unit)
+{
+    if (dist <= 0 || dist > 100000) return false;
+#if HUDLINK_IMPERIAL
+    // Feet, to the nearest 10, below 0.1 mile; miles, to one decimal place,
+    // from there on.
+    if (dist < 161) {
+        // 1 m = 3.28084 ft
+        int32_t ft = (int32_t)(((int64_t)dist * 328084 + 500000) / 1000000) * 10;
+        if (ft < 10) ft = 10;
+        unit = 6; disp = ft * 1000;                         // feet
+    } else {
+        // 0.1 mi = 160.9344 m
+        int32_t tenths = (int32_t)(((int64_t)dist * 10000 + 804672) / 1609344);
+        if (tenths < 1) tenths = 1;
+        unit = 5; disp = tenths * 100;                      // miles
+    }
+#else
+    // Metres below 1 km, kilometres from there on.
+    if (dist < 1000) { unit = 1; disp = dist * 1000; }  // metres
+    else             { unit = 3; disp = dist;        }  // kilometres
+#endif
+    return true;
 }
 } // namespace
 
@@ -286,8 +344,7 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
 
     // The HUD was cleared: forget the selection and what was last passed on.
     if (g_nav_reset_req.exchange(false, std::memory_order_relaxed)) {
-        g_buf_count = 0; g_last_head_valid = false; g_last_head = 0;
-        g_prev_idx = 0xffffffff;
+        g_buf_count = 0; g_head_valid = false; g_head_unit = 0; g_list_shown = false;
         g_emit_event = 0xffffffff; g_emit_side = 0xffffffff;
         g_emit_angle = 0x7fffffff; g_emit_number = 0x7fffffff;
         g_emit_road[0] = '\0';
@@ -298,22 +355,8 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
     }
 
     if (mt == kMtManeuver) {
-        uint32_t idx = (n >= kBurstIdxOff + 4)
-                     ? (*reinterpret_cast<const uint32_t *>(b + kBurstIdxOff) >> 16) : 0;
-
-        // A new list starts when the index goes back to 0 or drops. The last
-        // guidance head is kept, so the new list shows the same maneuver.
-        bool burst_start = (idx == 0) || (idx < g_prev_idx);
-        g_prev_idx = idx;
-        if (burst_start) {
-            g_buf_count = 0;
-        }
-
+        uint32_t idx       = read_u32(b, n, kBurstIdxOff) >> 16;
         uint32_t mtype     = read_u32(b, n, kManeuverTypeOff);
-        // Index 0 and context entries are not shown, so not buffered.
-        if (idx == 0 || is_context_type(mtype)) return;
-        if (g_buf_count >= kMaxBurst) return;
-
         uint32_t validInfo = read_u32(b, n, kValidInfoOff);
         uint32_t driveSide = read_u32(b, n, kDriveSideOff);
         uint32_t junction  = read_u32(b, n, kJunctionTypeOff);
@@ -322,70 +365,65 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
         read_str(b, n, kRoadNameOff, road, sizeof(road));
         char     text[kManeuverTextMax + 1];
         read_str(b, n, kManeuverTextOff, text, sizeof(text));
-
         Maneuver mv = classify(mtype, junction, jAngle, driveSide);
+        // Index 0 and context entries are not shown, so not buffered.
+        const bool shown = idx != 0 && !is_context_type(mtype);
 
-        BufManeuver &e = g_buf[g_buf_count++];
-        e.mtype = mtype; e.idx = idx; e.validInfo = validInfo; e.mv = mv;
-        strncpy(e.road, road, sizeof(e.road) - 1);
-        e.road[sizeof(e.road) - 1] = '\0';
-        strncpy(e.desc, text, sizeof(e.desc) - 1);
-        e.desc[sizeof(e.desc) - 1] = '\0';
-
-        LOGD("nav MAN idx=%u type=%u vi=%u jt=%u jAng=%d ev=%u side=%u ang=%d num=%d "
-             "desc=\"%s\" road=\"%s\"",
+        LOGD("nav MAN idx=%u type=%u vi=0x%x jt=%u jAng=%d ev=%u side=%u ang=%d num=%d "
+             "desc=\"%s\" road=\"%s\"%s",
              idx, mtype, validInfo, junction, jAngle, mv.event, mv.side, mv.angle, mv.number,
-             text, road);
+             text, road, shown ? "" : " (not shown)");
 
-        // Show the maneuver for the last guidance head as soon as it is in
-        // the new list. Until then the HUD keeps what it shows.
-        if (g_last_head_valid) {
-            int sel = select_by_head(g_last_head);
-            if (sel >= 0) emit_selection(sel);
+        // Index 0 starts a new list. Its indexes are positions in the new
+        // list, so the old list's maneuvers no longer apply, and neither does
+        // a head that has picked one of them: the HUD then keeps what it shows
+        // until the new list's guidance names its next maneuver. A head that
+        // has picked nothing yet can be the new list's own, sent just before
+        // it, as at the start of a route, and is kept.
+        if (idx == 0) {
+            g_buf_count = 0;
+            if (g_list_shown) {
+                g_head_valid = false;
+                g_head_unit = 0;
+            }
+            g_list_shown = false;
         }
+        if (!shown) {
+            // An earlier copy of this index, if the iPhone sent one, is gone.
+            int i = buf_find(idx);
+            if (i >= 0) g_buf[i] = g_buf[--g_buf_count];
+            return;
+        }
+
+        int i = buf_slot(idx);
+        if (i < 0) { LOGW("nav: no room for maneuver %u", idx); return; }
+        BufManeuver &e = g_buf[i];
+        e.idx = idx; e.mtype = mtype; e.validInfo = validInfo; e.mv = mv;
+        // The road name of this maneuver, never of a later one. Apple leaves
+        // it empty for many turns; show the instruction text then.
+        strncpy(e.label, road[0] ? road : text, sizeof(e.label) - 1);
+        e.label[sizeof(e.label) - 1] = '\0';
+
+        show_head();
 
     } else if (mt == kMtGuidance) {
         // maneuverList[0] is the index of the next maneuver.
         uint32_t cnt = read_u16(b, n, kManListCntOff);
-        if (cnt > 0) {
-            uint32_t head = read_u16(b, n, kManListOff);
-            int sel = select_by_head(head);
-            if (sel >= 0) {
-                g_last_head = head;
-                g_last_head_valid = true;
-                emit_selection(sel);
-            }
-            // Not buffered yet (a new list is still arriving): keep what the HUD shows.
+        if (cnt == 0) return;
+        uint32_t head = read_u16(b, n, kManListOff);
+        if (!g_head_valid || head != g_head) {
+            g_head = head;
+            g_head_valid = true;
+            g_head_unit = 0;
+            LOGD("nav GUIDE head=%u listed=%u", head, cnt);
         }
-        // Distance to the next maneuver, shown whatever the selection.
-        if (n >= kGuidanceDistOff + 4) {
-            int32_t dist = (int32_t)(*reinterpret_cast<const uint32_t *>(b + kGuidanceDistOff));
-            if (dist > 0 && dist <= 100000) {
-                int32_t  disp; uint32_t unit;
-                // disp is the value to show times 1000, in `unit` (the
-                // Android Auto units, see hud_on_distance).
-#if HUDLINK_IMPERIAL
-                // Feet, to the nearest 10, below 0.1 mile; miles, to one
-                // decimal place, from there on.
-                if (dist < 161) {
-                    // 1 m = 3.28084 ft
-                    int32_t ft = (int32_t)(((int64_t)dist * 328084 + 500000) / 1000000) * 10;
-                    if (ft < 10) ft = 10;
-                    unit = 6; disp = ft * 1000;                         // feet
-                } else {
-                    // 0.1 mi = 160.9344 m
-                    int32_t tenths = (int32_t)(((int64_t)dist * 10000 + 804672) / 1609344);
-                    if (tenths < 1) tenths = 1;
-                    unit = 5; disp = tenths * 100;                      // miles
-                }
-#else
-                // Metres below 1 km, kilometres from there on.
-                if (dist < 1000) { unit = 1; disp = dist * 1000; }  // metres
-                else             { unit = 3; disp = dist;        }  // kilometres
-#endif
-                hud_on_distance(disp, unit);
-            }
+        int32_t  disp;
+        uint32_t unit;
+        if (display_distance((int32_t)read_u32(b, n, kGuidanceDistOff), disp, unit)) {
+            g_head_disp = disp;
+            g_head_unit = unit;
         }
+        show_head();
     }
     } catch (...) {
         LOGE("nav: nav_on_devmgr_msg exception swallowed — event dropped (no OEM-thread escape)");

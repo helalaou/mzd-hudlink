@@ -42,6 +42,16 @@ Maps, with the navigation SD card inserted.
 
 ### Fixed
 
+- The HUD no longer freezes partway through a long route. The iPhone sends a
+  route's maneuvers a few at a time, and once 48 had arrived, the rest were
+  dropped.
+- A route that starts with "follow the road" entries shows its first turn, and
+  a maneuver that the guidance names before it arrives is shown, with its
+  distance, as soon as it does.
+- A maneuver the iPhone sends again replaces the earlier copy. It used to empty
+  the list, which left the HUD stuck until the route was recalculated.
+- After a recalculation, the HUD no longer flashes the new route's maneuver
+  that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the
   start of a route: a maneuver is only drawn once its distance has arrived.
   Cyphnx described the "0 m" frame in the

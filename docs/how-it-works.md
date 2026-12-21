@@ -117,18 +117,24 @@ route.
 
 ### Picking the maneuver to show
 
-Every time the iPhone recalculates the route, it resends the whole maneuver
-list starting from index 0. That means an index is just a position in the
-latest list, not a stable ID.
+A route's maneuvers come as a list that starts at index 0. The iPhone sends the
+list a few maneuvers at a time as the car goes along, and sends a new list from
+index 0 whenever it recalculates the route. That means an index is just a
+position in the latest list, not a stable ID, and a maneuver sent again with
+the same index replaces the earlier copy.
 
 The bridge buffers the maneuvers in the current list but skips the entries that
 only describe the road you're already on: types 0 NoTurn, 5 FollowRoad,
 11 StartRoute and 18 StartRouteWithUTurn. Index 0 is always one of these.
 
-Each guidance message names the next maneuver in maneuverList[0]. The HUD shows
-the buffered maneuver with that index, or the one after it if that index is one
-of the skipped entries. If a new list is still arriving and the maneuver isn't
-buffered yet, the HUD keeps showing what it already has.
+Each guidance message names the next maneuver, the head, in maneuverList[0].
+The HUD shows the buffered maneuver with the lowest index at or after the head,
+so when the head is one of the skipped entries, the maneuver after it is shown.
+If that maneuver isn't buffered yet, the HUD keeps showing what it already has
+and shows the maneuver, with the head's distance, as soon as it arrives. A new
+list doesn't use the old list's head; the HUD waits for the new list's own
+guidance, unless that guidance came just before the list, as it can at the
+start of a route.
 
 The road name comes from the selected maneuver. Apple leaves it empty for many
 turns, and in that case the instruction text is shown instead.
