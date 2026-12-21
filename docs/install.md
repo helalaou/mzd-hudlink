@@ -10,7 +10,8 @@ accessory mode.
   first-generation Mazda Connect head unit (CMU150) with firmware 74.00.324.
   The version is under Settings > System > About > Version Information, where
   it shows `74.00.324` followed by a letter and a region, for example
-  `74.00.324A NA`. The installer refuses any other firmware.
+  `74.00.324A NA`. The installer refuses any other firmware, so a car on an
+  older version such as 74.00.310 needs updating to 74.00.324 first.
 - **Remove the original mazda-carplay-hud first**, if it is installed, using
   its own uninstaller. HUDLink only touches a `jciCARPLAY` entry that is exactly
   the factory version or exactly its own, and refuses anything else.

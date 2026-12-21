@@ -61,6 +61,40 @@ the screen but not to the HUD, and Mazda offers no update or part that adds HUD
 directions the way the newest models have them. As a result, the HUD shows no
 directions while you navigate with CarPlay.
 
+## Which Mazdas have the CMU150
+
+The CMU150 arrived with Mazda Connect on the 2014 Mazda3 and stayed in each
+model until its redesign moved it to the second-generation Mazda Connect. In
+North America that covers these model years (other markets differ, and
+[GetCarTech](https://getcartech.com/blogs/carplay/does-my-mazda-have-apple-carplay)
+lists the Australian dates):
+
+| Model | CMU150 model years | Replaced by |
+|---|---|---|
+| Mazda3 | 2014–2018 | The 2019 redesign |
+| Mazda6 | 2016–2021 | End of North American sales |
+| CX-3 | 2016–2021 | End of North American sales |
+| CX-5 | 2016–2020 | The 2021 update |
+| CX-9 | 2016–2020 | The 2021 update |
+| MX-5 Miata (ND) | 2016–2023 | The 2024 update |
+
+HUDLink also needs a head-up display, which only some trims of these models
+have.
+
+The CMU150's firmware went through several major versions
+([version list](https://silverchris.github.io/mazda-cmu-documentation/versions.html)):
+
+| Firmware | Built | What it changed |
+|---|---|---|
+| Versions before 70.00 | Up to April 2018 (59.00.546) | No CarPlay or Android Auto |
+| 70.00.100 | July 2018 | First version with CarPlay and Android Auto |
+| 74.00.310 | November 2021 | A later version, still found on some cars |
+| 74.00.324 | After 74.00.310 | The newest version, and the only one HUDLink supports |
+
+A car on older firmware, such as 74.00.310, needs updating to 74.00.324 before
+HUDLink will install. The Mazda3 in the README's
+[Tested](../README.md#tested) table was updated that way.
+
 ## What HUDLink does
 
 On a CMU150 head unit with firmware 74.00.324, HUDLink shows live turn-by-turn

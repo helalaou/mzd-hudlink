@@ -46,8 +46,10 @@ models that came with CarPlay, and sources.
 ## Requirements
 
 - A Mazda with the first-generation Mazda Connect head unit (CMU150) on
-  firmware 74.00.324, and a head-up display. The second-generation Mazda
-  Connect is not supported.
+  firmware 74.00.324, and a head-up display. In North America that's the
+  2014–2018 Mazda3, 2016–2021 Mazda6 and CX-3, 2016–2020 CX-5 and CX-9, and
+  2016–2023 MX-5 Miata ([Background](docs/background.md#which-mazdas-have-the-cmu150)
+  has the details). The second-generation Mazda Connect is not supported.
 - An iPhone with CarPlay, connected by cable or through a wireless adapter with
   smartBox firmware (see [Known issues](#known-issues)).
 - A computer with git and Docker (Docker Engine on Linux, or
