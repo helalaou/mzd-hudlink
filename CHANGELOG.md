@@ -56,6 +56,11 @@ Maps, with the navigation SD card inserted.
   It is cleared once the guidance has listed no maneuver for 3 seconds, or no
   guidance has come for 2 minutes; after a quiet spell mid-route, the route
   comes back with the next guidance.
+- A HUD clear that fails, for example while the service bus is down during a
+  switch to Android Auto, is tried again until it gets through, and the last
+  maneuver is not sent again meanwhile. Before, the failed clear was dropped
+  and the keep-alive kept the maneuver on the HUD for the rest of the drive,
+  over the Android Auto HUD mod's frames too.
 - After a recalculation, the HUD no longer flashes the new route's maneuver
   that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the

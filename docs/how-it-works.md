@@ -204,6 +204,9 @@ Directions can end in several ways, and the sender clears the HUD for each:
   resumes, unless the HUD was showing the destination: after arriving, the
   iPhone simply stops.
 
+If a clear fails, for example while the service bus is down, the sender tries
+again on every tick and sends nothing else until the clear gets through.
+
 The HUD's font can draw ASCII and two-byte UTF-8 characters, but it drops
 three-byte ones. With `VIETNAMESE=1`, Vietnamese letters with two diacritics
 are replaced with the closest letter the font has. Otherwise, road names are

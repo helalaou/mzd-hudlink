@@ -53,7 +53,8 @@ std::mutex         g_mu;
 std::vector<Frame> g_frames;           // every complete update, oldest first
 Frame              g_pending;          // an icon message waiting for its road name
 bool               g_have_pending = false;
-int                g_refused = 0;      // messages refused while g_refuse is set
+std::vector<unsigned> g_refused;       // icons of the icon messages refused while
+                                       // g_refuse is set
 std::atomic<bool>  g_refuse{false};    // refuse every message, like a bus that is down
 std::atomic<int>   g_connect_fails{0}; // refuse this many bus connections
 std::atomic<int>   g_connects{0};      // connection attempts
@@ -81,7 +82,7 @@ void JCIDBUS_conn_free(void *)       {}
 int VBS_NAVI_SetHUDDisplayMsgReq(void *, VbsNaviHudDisplay *d, void *, void *, void *)
 {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (g_refuse) { g_refused++; return -1; }
+    if (g_refuse) { g_refused.push_back(d->nextManeuverInfo); return -1; }
     g_pending = Frame{d->nextManeuverInfo, d->distanceValue, d->distanceUnit,
                       d->text_ID3, std::string()};
     g_have_pending = true;
@@ -91,7 +92,7 @@ int VBS_NAVI_SetHUDDisplayMsgReq(void *, VbsNaviHudDisplay *d, void *, void *, v
 int VBS_NAVI_TMC_SetHUD_Display_Msg2(void *, VbsNaviHudMsg2 *m, void *, void *, void *)
 {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (g_refuse) { g_refused++; return -1; }
+    if (g_refuse) return -1;
     if (!g_have_pending) {
         std::fprintf(stderr, "road name sent without an icon message\n");
         std::abort();
@@ -541,6 +542,39 @@ void test_late_guidance_after_navigation_ended_is_ignored()
     CHECK(!shown_since(n, HUD_RIGHT));
 }
 
+void test_failed_clear_is_tried_again()
+{
+    show_a_route();
+
+    // The service bus is down when navigation ends, as it can be while
+    // switching between CarPlay and Android Auto.
+    g_refuse = true;
+    hud_request_clear();
+    sleep_ticks(6);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        CHECK(g_refused.size() >= 3);   // tried on every tick
+        // Only clears: the keep-alive must not send the maneuver again.
+        for (unsigned icon : g_refused) CHECK(icon == 0);
+    }
+
+    g_refuse = false;
+    CHECK(wait_clear());
+    size_t n = frame_count();
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_LEFT));
+}
+
+void test_failed_clear_with_nothing_shown_is_not_repeated()
+{
+    // Navigation ends while the bus is down and nothing is on the HUD.
+    g_refuse = true;
+    hud_request_clear();
+    sleep_ticks(6);
+    std::lock_guard<std::mutex> lk(g_mu);
+    CHECK(g_refused.size() == 1);
+}
+
 // ---- Runner --------------------------------------------------------------------
 
 struct Test {
@@ -570,6 +604,8 @@ const Test kTests[] = {
     TEST(hud_clears_when_the_guidance_goes_quiet_and_comes_back),
     TEST(quiet_after_arriving_forgets_the_route),
     TEST(late_guidance_after_navigation_ended_is_ignored),
+    TEST(failed_clear_is_tried_again),
+    TEST(failed_clear_with_nothing_shown_is_not_repeated),
 };
 
 // Starts the sender, as arming navigation does, and waits for its start-up

@@ -554,6 +554,7 @@ void *sender_main(void *)
     uint8_t      sync_bit = 0;
     uint32_t     last_processed = 0;
     uint32_t     last_tick = 0;
+    Clear        pending = kNoClear;   // a clear that has not been sent yet
 
     // Clear whatever the HUD kept from before, unless a route is already
     // being shown.
@@ -577,23 +578,6 @@ void *sender_main(void *)
             if (s1 == s2) break;
         }
 
-        if (s2 != last_processed) {
-            if (has_distance(snap)) {
-                send_one(snap, prev, sync_bit, /*force=*/false);
-                prev = snap;
-            } else {
-                // Not sent, and prev is left alone, so the maneuver still
-                // counts as new (and makes the HUD redraw) once its distance
-                // arrives.
-                LOGD("hud: waiting for the distance before drawing the maneuver");
-            }
-            last_processed = s2;
-        } else if (g_have_guidance.load(std::memory_order_relaxed) &&
-                   has_distance(prev)) {
-            // Woken by the ticker with nothing new: send the last frame again.
-            send_one(prev, prev, sync_bit, /*force=*/true);
-        }
-
         // Clear the HUD when navigation or the CarPlay session ended (see
         // carplay_status_start in devmgr_shim.cpp). The callbacks only set a
         // flag; the clear happens here, so the snapshot keeps a single writer.
@@ -607,30 +591,54 @@ void *sender_main(void *)
         //     while the car waits, unless the HUD showed the destination:
         //     after arriving, the iPhone simply stops.
         const uint32_t now = g_tick.load(std::memory_order_relaxed);
-        Clear clear = kNoClear;
         if (g_clear_req.exchange(false, std::memory_order_relaxed)) {
             LOGD("hud: navigation ended, clearing the HUD");
-            clear = kClearRoute;
-        } else if (has_distance(prev)) {
+            pending = kClearRoute;
+        } else if (pending == kNoClear && has_distance(prev)) {
             if (!g_listing.load(std::memory_order_acquire) &&
                 now - g_unlisted_tick.load(std::memory_order_relaxed) >= kUnlistedClearTicks) {
                 LOGD("hud: the guidance lists no maneuver, clearing the HUD");
-                clear = kClearRoute;
+                pending = kClearRoute;
             } else if (now - g_guidance_tick.load(std::memory_order_relaxed) >= kQuietClearTicks) {
                 LOGD("hud: no guidance for %u s, clearing the HUD",
                      static_cast<unsigned>(kQuietClearTicks * HUDLINK_TICK_MS / 1000));
-                clear = (prev.turn_event == kTurnDestination) ? kClearRoute : kClearKeepRoute;
+                pending = (prev.turn_event == kTurnDestination) ? kClearRoute : kClearKeepRoute;
             }
         }
-        if (clear != kNoClear && send_clear(sync_bit)) {
-            g_have_guidance.store(false, std::memory_order_relaxed);
-            prev       = {};
-            last_processed = g_seq.load(std::memory_order_acquire);
-            nav_request_reset(clear == kClearKeepRoute);
-        }
 
-        // A failed send is not retried here and the connection is not
-        // remade: the keep-alive sends again once the bus is back.
+        if (pending != kNoClear) {
+            // Nothing else is sent until the HUD is clear. A clear that
+            // fails, for example while the service bus is down, is tried
+            // again on the next tick if a maneuver is on the HUD, and the
+            // keep-alive must not send it again meanwhile. Snapshot changes
+            // in the meantime are dropped: after the reset, the decoder
+            // passes the route on again if it carries on.
+            last_processed = s2;
+            if (send_clear(sync_bit) || !has_distance(prev)) {
+                g_have_guidance.store(false, std::memory_order_relaxed);
+                prev           = {};
+                last_processed = g_seq.load(std::memory_order_acquire);
+                nav_request_reset(pending == kClearKeepRoute);
+                pending = kNoClear;
+            }
+        } else if (s2 != last_processed) {
+            if (has_distance(snap)) {
+                send_one(snap, prev, sync_bit, /*force=*/false);
+                prev = snap;
+            } else {
+                // Not sent, and prev is left alone, so the maneuver still
+                // counts as new (and makes the HUD redraw) once its distance
+                // arrives.
+                LOGD("hud: waiting for the distance before drawing the maneuver");
+            }
+            last_processed = s2;
+        } else if (g_have_guidance.load(std::memory_order_relaxed) &&
+                   has_distance(prev)) {
+            // Woken by the ticker with nothing new: send the last frame again.
+            // A failed send is not retried before then, and the connection is
+            // not remade: the keep-alive sends again once the bus is back.
+            send_one(prev, prev, sync_bit, /*force=*/true);
+        }
 
         // Sleep until stopped, the snapshot changes, or the ticker ticks.
         last_tick = g_tick.load(std::memory_order_relaxed);
