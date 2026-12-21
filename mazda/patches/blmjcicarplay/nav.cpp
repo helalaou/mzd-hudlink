@@ -297,12 +297,16 @@ void show_head(void)
     if (g_head_unit) hud_on_distance(g_head_disp, g_head_unit);
 }
 
+// The farthest distance shown, 5,000 km. The HUD frame holds up to 6,553.5
+// in its unit (see send_one in hud/hud_send.cpp).
+constexpr int32_t kMaxDistance = 5000000;
+
 // Converts a guidance distance in metres to what the HUD sender takes: the
 // value to show times 1000, in an Android Auto unit (see hud_on_distance).
 // Returns false for a distance that is not shown.
 bool display_distance(int32_t dist, int32_t &disp, uint32_t &unit)
 {
-    if (dist <= 0 || dist > 100000) return false;
+    if (dist <= 0 || dist > kMaxDistance) return false;
 #if HUDLINK_IMPERIAL
     // Feet, to the nearest 10, below 0.1 mile; miles, to one decimal place,
     // from there on.

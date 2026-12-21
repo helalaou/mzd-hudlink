@@ -247,11 +247,13 @@ struct Shown { unsigned dist, unit; };
 const Shown k300m = {2, 2};       // 0.19 mi -> 0.2 mi
 const Shown k1234m = {8, 2};      // 0.77 mi -> 0.8 mi
 const Shown k100m = {3300, 5};    // 328 ft -> 330 ft
+const Shown k150km = {932, 2};    // 93.2 mi
 #else
 // Metres below 1 km, then kilometres to one decimal place.
 const Shown k300m = {3000, 1};
 const Shown k1234m = {12, 3};
 const Shown k100m = {1000, 1};
+const Shown k150km = {1500, 3};
 #endif
 
 bool shows(const Frame &f, const Shown &s) { return f.dist == s.dist && f.unit == s.unit; }
@@ -368,6 +370,17 @@ void test_same_route_again_after_a_clear()
     route({Man{1, kLeft, "Main St"}});
     guidance(1, 300);
     CHECK(wait_shown(HUD_LEFT, "Main St"));
+}
+
+void test_far_maneuver_shows_its_own_distance()
+{
+    // After a turn, the next one can be a long highway drive away.
+    route({Man{1, kLeft, "Main St"}, Man{2, kRight, "Exit 12"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    guidance(2, 150000);
+    CHECK(wait_shown(HUD_RIGHT, "Exit 12"));
+    CHECK(shows(last(), k150km));
 }
 
 // ---- Picking the maneuver to show ------------------------------------------------
@@ -586,6 +599,7 @@ struct Test {
 const Test kTests[] = {
     TEST(first_turn_waits_for_its_distance),
     TEST(distance_units),
+    TEST(far_maneuver_shows_its_own_distance),
     TEST(new_maneuver_makes_the_hud_redraw),
     TEST(keep_alive_repeats_the_frame),
     TEST(road_name_falls_back_to_the_instruction),

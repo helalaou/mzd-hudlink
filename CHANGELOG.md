@@ -61,6 +61,10 @@ Maps, with the navigation SD card inserted.
   maneuver is not sent again meanwhile. Before, the failed clear was dropped
   and the keep-alive kept the maneuver on the HUD for the rest of the drive,
   over the Android Auto HUD mod's frames too.
+- A maneuver more than 100 km away shows its own distance. Such distances were
+  dropped, so after a turn followed by a long highway drive the HUD showed the
+  previous turn's distance, and a route whose first maneuver was that far away
+  showed nothing at all until it came within 100 km.
 - After a recalculation, the HUD no longer flashes the new route's maneuver
   that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the
