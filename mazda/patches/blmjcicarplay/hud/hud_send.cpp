@@ -303,6 +303,8 @@ struct NaviSnapshot {
     int32_t  turn_number;        // maneuver / exit number
     int32_t  distance_dec;       // distance * 10, in distance_unit
     uint8_t  distance_unit;      // HUD distance unit
+    uint32_t clear_epoch;        // the latest HUD clear the decoder has
+                                 // caught up with (see hud_on_reset)
 };
 
 NaviSnapshot            g_snapshot   = {};
@@ -313,6 +315,7 @@ std::atomic<bool>       g_stop{false};          // the sender should stop
 std::atomic<uint32_t>   g_tick{0};              // counts keep-alive ticks
 std::atomic<bool>       g_have_guidance{false}; // a route is active: repeat the frame on each tick
 std::atomic<bool>       g_clear_req{false};     // navigation ended: clear the HUD
+std::atomic<uint32_t>   g_clear_epoch{0};       // counts the clears that reset the decoder
 
 // The phone's guidance, as hud_on_guidance() last saw it, in g_tick ticks.
 std::atomic<uint32_t>   g_guidance_tick{0};     // when the latest guidance message came
@@ -638,11 +641,18 @@ void *sender_main(void *)
             last_processed = s2;
             if (send_clear(sync_bit) || !has_distance(prev)) {
                 g_have_guidance.store(false, std::memory_order_relaxed);
-                prev           = {};
-                last_processed = g_seq.load(std::memory_order_acquire);
+                prev = {};
+                // Until the decoder has reset (hud_on_reset), what it passes
+                // on can still be the cleared maneuver: a message it was
+                // handling during the clear. Such updates are dropped below.
+                g_clear_epoch.fetch_add(1, std::memory_order_release);
                 nav_request_reset(pending == kClearKeepRoute);
                 pending = kNoClear;
             }
+        } else if (s2 != last_processed &&
+                   snap.clear_epoch != g_clear_epoch.load(std::memory_order_relaxed)) {
+            // From before the decoder caught up with the latest clear.
+            last_processed = s2;
         } else if (s2 != last_processed) {
             if (has_distance(snap)) {
                 send_one(snap, prev, sync_bit, /*force=*/false);
@@ -747,12 +757,23 @@ void hud_on_status(uint32_t status)
     if (status != 1u) {
         g_have_guidance.store(false, std::memory_order_relaxed);
         seqlock_begin();
+        const uint32_t epoch = g_snapshot.clear_epoch;
         std::memset(&g_snapshot, 0, sizeof(g_snapshot));
+        g_snapshot.clear_epoch = epoch;
         seqlock_end();
     } else {
         g_have_guidance.store(true, std::memory_order_relaxed);
         g_cv.notify_one();
     }
+}
+
+void hud_on_reset(void)
+{
+    g_have_guidance.store(false, std::memory_order_relaxed);
+    seqlock_begin();
+    std::memset(&g_snapshot, 0, sizeof(g_snapshot));
+    g_snapshot.clear_epoch = g_clear_epoch.load(std::memory_order_acquire);
+    seqlock_end();
 }
 
 void hud_on_next_turn(const char *road_name,

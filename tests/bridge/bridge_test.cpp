@@ -165,10 +165,15 @@ bool wait_shown(unsigned icon, const char *road, int ticks = 50)
                     ticks);
 }
 
-// Waits for the HUD to be cleared.
+// Waits for the HUD to be cleared, and then for the sender to finish the
+// clear: it resets the decoder after the clear frame has gone out, and a
+// message sent before that is dropped (in a car, the next guidance message
+// comes a second later).
 bool wait_clear(int ticks = 50)
 {
-    return wait_for([&]() { return is_clear(last()); }, ticks);
+    bool cleared = wait_for([&]() { return is_clear(last()); }, ticks);
+    sleep_ticks(2);
+    return cleared;
 }
 
 // True if any update from `from` on shows this icon.
@@ -624,6 +629,22 @@ void test_late_guidance_after_navigation_ended_is_ignored()
     CHECK(!shown_since(n, HUD_RIGHT));
 }
 
+void test_update_from_before_a_clear_is_not_drawn()
+{
+    show_a_route();
+    hud_request_clear();
+    CHECK(wait_clear());
+
+    // What the decoder passes on while it is still handling a message that
+    // came before the clear: the cleared maneuver, with its distance.
+    size_t n = frame_count();
+    hud_on_status(1);
+    hud_on_next_turn("Main St", 1, 4, 0, 0);
+    hud_on_distance(300000, 1);
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_LEFT));
+}
+
 void test_failed_clear_is_tried_again()
 {
     show_a_route();
@@ -734,6 +755,7 @@ const Test kTests[] = {
     TEST(hud_clears_when_the_guidance_goes_quiet_and_comes_back),
     TEST(quiet_after_arriving_forgets_the_route),
     TEST(late_guidance_after_navigation_ended_is_ignored),
+    TEST(update_from_before_a_clear_is_not_drawn),
     TEST(failed_clear_is_tried_again),
     TEST(failed_clear_with_nothing_shown_is_not_repeated),
     TEST_AFTER(bus_comes_up_late, hud_is_reached_after_a_cold_boot),

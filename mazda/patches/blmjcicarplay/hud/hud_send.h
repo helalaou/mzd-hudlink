@@ -23,6 +23,12 @@
 // snapshot.
 void hud_on_status(uint32_t status);
 
+// The decoder has forgotten what it passed on before the HUD was last
+// cleared (see nav_request_reset). Clears the snapshot like
+// hud_on_status(0); until this is called after a clear, the sender draws
+// nothing, since what it is given can still be the cleared maneuver.
+void hud_on_reset(void);
+
 // The next maneuver.
 //   road_name    road to show; may be NULL or empty. Copied, not kept.
 //   turn_side    1 left, 2 right, 3 none

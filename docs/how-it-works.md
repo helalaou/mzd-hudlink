@@ -214,7 +214,10 @@ Directions can end in several ways, and the sender clears the HUD for each:
   iPhone simply stops.
 
 If a clear fails, for example while the service bus is down, the sender tries
-again on every tick and sends nothing else until the clear gets through.
+again on every tick and sends nothing else until the clear gets through. After
+a clear it also ignores what the decoder passes on until the decoder has
+forgotten the cleared route, so a message that was being decoded during the
+clear can't bring the old maneuver back.
 
 The HUD's font can draw ASCII and two-byte UTF-8 characters, but it drops
 three-byte ones. With `VIETNAMESE=1`, Vietnamese letters with two diacritics

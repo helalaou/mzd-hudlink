@@ -347,7 +347,8 @@ extern "C" void nav_request_reset(bool keep_route)
     const int want = keep_route ? kResetKeepRoute : kResetAll;
     int cur = g_nav_reset_req.load(std::memory_order_relaxed);
     while (cur < want &&
-           !g_nav_reset_req.compare_exchange_weak(cur, want, std::memory_order_relaxed)) {
+           !g_nav_reset_req.compare_exchange_weak(cur, want, std::memory_order_release,
+                                                  std::memory_order_relaxed)) {
     }
 }
 
@@ -363,7 +364,7 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
 
     // The HUD was cleared: forget what was last passed on and, unless the
     // route may carry on, the route itself.
-    const int reset = g_nav_reset_req.exchange(0, std::memory_order_relaxed);
+    const int reset = g_nav_reset_req.exchange(0, std::memory_order_acquire);
     if (reset == kResetAll) {
         g_buf_count = 0; g_head_valid = false; g_head_unit = 0; g_list_shown = false;
     }
@@ -374,7 +375,7 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
         // Empty the sender's snapshot too, distance included, so nothing of
         // the cleared maneuver can be drawn again and the next maneuver waits
         // for its own distance.
-        hud_on_status(0);
+        hud_on_reset();
     }
 
     if (mt == kMtManeuver) {
