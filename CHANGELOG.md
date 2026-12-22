@@ -65,6 +65,12 @@ Maps, with the navigation SD card inserted.
   dropped, so after a turn followed by a long highway drive the HUD showed the
   previous turn's distance, and a route whose first maneuver was that far away
   showed nothing at all until it came within 100 km.
+- After a cold boot, the HUD no longer stays dead because the service bus was
+  not up yet: the sender keeps trying to connect for 5 minutes, and the
+  subscription to CarPlay's status signals is tried again too. One failed
+  attempt used to last until the head unit slept and woke. The subscription
+  now also runs on the bridge's own thread, so arming never waits for the HMI
+  bus on the CarPlay process's thread.
 - After a recalculation, the HUD no longer flashes the new route's maneuver
   that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the

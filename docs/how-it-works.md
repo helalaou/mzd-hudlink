@@ -68,15 +68,18 @@ The constructor also installs the fatal-signal handlers behind the off switch
 `eDevMgriPodSendLocationInformation`. The bridge wraps all three: it passes
 each call on unchanged, then arms navigation. Arming does three things:
 
-1. It starts the HUD sender.
-2. It subscribes to two CarPlay status signals through the head unit's own
-   `libjcicarplay_client.so`: `TurnByTurnEntitySignal`, which says who is
-   giving directions (0 nobody, 1 CarPlay, 2 the built-in navigation), and
-   `SessionDeactiveSignal`, which fires when the session ends. The HUD is
-   cleared when CarPlay stops giving directions and when the session ends.
-3. It calls `eDevMgriPodStartNaviRouteGuidenceUpdates` to ask the iPhone for
+1. It starts the HUD sender, which connects to the service bus on its own
+   thread. Early in a cold boot the bus may not be up yet, so the sender keeps
+   trying for 5 minutes, waiting a little longer each time.
+2. It calls `eDevMgriPodStartNaviRouteGuidenceUpdates` to ask the iPhone for
    route guidance, a call `jciCARPLAY` never makes on its own. A background
    thread repeats the request every 5 seconds for as long as the process runs.
+3. That thread also subscribes to two CarPlay status signals through the head
+   unit's own `libjcicarplay_client.so`: `TurnByTurnEntitySignal`, which says
+   who is giving directions (0 nobody, 1 CarPlay, 2 the built-in navigation),
+   and `SessionDeactiveSignal`, which fires when the session ends. The HUD is
+   cleared when CarPlay stops giving directions and when the session ends. If
+   the subscription fails, it's tried again with each request for 5 minutes.
 
 ## Reading route guidance: the msgrcv() hook
 

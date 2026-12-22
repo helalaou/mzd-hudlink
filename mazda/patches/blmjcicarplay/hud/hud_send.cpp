@@ -191,6 +191,15 @@ constexpr const char *kBusName = "com.jci.carplay.hud";
 constexpr uint32_t kUnlistedClearTicks = HUDLINK_UNLISTED_CLEAR_MS / HUDLINK_TICK_MS;
 constexpr uint32_t kQuietClearTicks    = HUDLINK_QUIET_CLEAR_MS / HUDLINK_TICK_MS;
 
+// Reaching the service bus (see sender_main): the wait after the first
+// failed attempt, in milliseconds, which grows by as much again after each
+// attempt up to five times as long, and how long the sender keeps trying.
+#ifndef HUDLINK_CONNECT_RETRY_MS
+#define HUDLINK_CONNECT_RETRY_MS 2000
+#endif
+constexpr unsigned kConnectRetryMs  = HUDLINK_CONNECT_RETRY_MS;
+constexpr unsigned kConnectGiveUpMs = 150 * kConnectRetryMs;   // 5 minutes
+
 // ---- HUD icons ---------------------------------------------------------------
 //
 // The turn icon codes the HUD understands (NaviTurns in headunit's hud.h).
@@ -471,21 +480,21 @@ bool send_clear(uint8_t &sync_bit)
 }
 
 // Connects to the service bus, starts libjcidbus's worker thread and asks
-// whether the car has a HUD. Returns true once connected.
-bool sender_setup()
+// whether the car has a HUD. Returns true once connected. Only the first
+// failed attempt is logged as an error.
+bool sender_setup(int attempt)
 {
     if (g_stop.load(std::memory_order_relaxed)) return false;
 
     g_conn = JCIDBUS_conn_create(reinterpret_cast<void *>(&hud_dbus_error_cb), 0);
     if (g_conn == nullptr) {
-        LOGC("hud sender: JCIDBUS_conn_create failed (OEM symbols unavailable?) "
-             "— no HUD this session");
+        if (attempt == 0) LOGE("hud sender: JCIDBUS_conn_create failed (OEM symbols unavailable?)");
         return false;
     }
 
     LOGD("hud sender: connecting to service bus as %s", kBusName);
     if (JCIDBUS_conn_connect(g_conn, kBusName, kJciServiceBus, nullptr) == 0) {
-        LOGE("hud sender: JCIDBUS_conn_connect failed — no HUD this session");
+        if (attempt == 0) LOGE("hud sender: JCIDBUS_conn_connect failed");
         JCIDBUS_conn_free(g_conn);
         g_conn = nullptr;
         return false;
@@ -537,10 +546,23 @@ void *ticker_main(void *)
 
 void *sender_main(void *)
 {
-    if (!sender_setup()) {
+    // Early in a cold boot the service bus may not be up yet, and one failed
+    // attempt used to leave the HUD dead until the head unit slept and woke.
+    // So keep trying, waiting a little longer each time, for
+    // kConnectGiveUpMs.
+    unsigned waited = 0;
+    for (int attempt = 0; !sender_setup(attempt); ++attempt) {
         sender_teardown();
-        LOGD("hud sender: setup did not complete; thread exiting");
-        return nullptr;
+        if (g_stop.load(std::memory_order_relaxed)) return nullptr;
+        if (waited >= kConnectGiveUpMs) {
+            LOGC("hud sender: no service bus after %u attempts in %u s; no HUD "
+                 "until CarPlay restarts", static_cast<unsigned>(attempt + 1),
+                 waited / 1000);
+            return nullptr;
+        }
+        const unsigned wait = kConnectRetryMs * static_cast<unsigned>(attempt < 4 ? attempt + 1 : 5);
+        usleep(wait * 1000);
+        waited += wait;
     }
     LOGD("hud sender: HUD plumbing ready (OEM transport)");
 

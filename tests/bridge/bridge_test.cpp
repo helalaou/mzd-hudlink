@@ -588,14 +588,52 @@ void test_failed_clear_with_nothing_shown_is_not_repeated()
     CHECK(g_refused.size() == 1);
 }
 
+// ---- Reaching the HUD ------------------------------------------------------------
+
+// Set before the sender starts by a test that expects it never to reach the
+// HUD, so start_sender does not wait for the start-up clear.
+bool g_expect_no_hud = false;
+
+// The connection retry times run.sh builds with (HUDLINK_CONNECT_RETRY_MS):
+// the first wait, and how long the sender keeps trying.
+constexpr int kRetryMs  = HUDLINK_CONNECT_RETRY_MS;
+constexpr int kGiveUpMs = 150 * kRetryMs;
+
+void bus_comes_up_late() { g_connect_fails = 4; }
+
+void test_hud_is_reached_after_a_cold_boot()
+{
+    // Early in a cold boot the service bus may not be up yet.
+    CHECK(g_connects == 5);
+    show_a_route();
+}
+
+void bus_never_comes_up()
+{
+    g_connect_fails = 1000000;
+    g_expect_no_hud = true;
+}
+
+void test_sender_stops_trying_in_the_end()
+{
+    usleep((kGiveUpMs + 50 * kRetryMs) * 1000);
+    int tried = g_connects;
+    CHECK(tried > 5);
+    usleep(20 * kRetryMs * 1000);
+    CHECK(g_connects == tried);
+    CHECK(frame_count() == 0);
+}
+
 // ---- Runner --------------------------------------------------------------------
 
 struct Test {
     const char *name;
     void (*fn)();
+    void (*before)();   // run before the sender starts, or NULL
 };
 
-#define TEST(name) { #name, test_##name }
+#define TEST(name) { #name, test_##name, nullptr }
+#define TEST_AFTER(before, name) { #name, test_##name, before }
 const Test kTests[] = {
     TEST(first_turn_waits_for_its_distance),
     TEST(distance_units),
@@ -620,6 +658,8 @@ const Test kTests[] = {
     TEST(late_guidance_after_navigation_ended_is_ignored),
     TEST(failed_clear_is_tried_again),
     TEST(failed_clear_with_nothing_shown_is_not_repeated),
+    TEST_AFTER(bus_comes_up_late, hud_is_reached_after_a_cold_boot),
+    TEST_AFTER(bus_never_comes_up, sender_stops_trying_in_the_end),
 };
 
 // Starts the sender, as arming navigation does, and waits for its start-up
@@ -627,7 +667,7 @@ const Test kTests[] = {
 void start_sender()
 {
     hud_send_start();
-    if (!wait_clear()) {
+    if (!g_expect_no_hud && !wait_clear()) {
         std::fprintf(stderr, "    the sender did not clear the HUD at start-up\n");
         g_failures++;
     }
@@ -642,6 +682,7 @@ bool run(const Test &t)
     if (pid == 0) {
         g_logf = std::tmpfile();
         alarm(30);                       // a hung test fails instead of blocking
+        if (t.before) t.before();
         start_sender();
         t.fn();
         if (g_failures && g_logf) {

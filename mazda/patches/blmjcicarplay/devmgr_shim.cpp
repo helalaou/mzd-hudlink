@@ -12,11 +12,11 @@
 // Arming. Once a CarPlay session is up, jciCARPLAY calls
 // eDevMgriPodStartCallStateUpdates, eDevMgriPodStartCommunicationUpdates and
 // eDevMgriPodSendLocationInformation. The wrappers below pass each call on
-// unchanged and then arm navigation (arm_navi): start the HUD sender,
-// subscribe to the OEM CarPlay status signals, and ask the iPhone for route
-// guidance with eDevMgriPodStartNaviRouteGuidenceUpdates, which jciCARPLAY
-// never calls on its own. A background thread repeats that request every
-// 5 seconds for the life of the process.
+// unchanged and then arm navigation (arm_navi): start the HUD sender and ask
+// the iPhone for route guidance with eDevMgriPodStartNaviRouteGuidenceUpdates,
+// which jciCARPLAY never calls on its own. A background thread repeats that
+// request every 5 seconds for the life of the process, and subscribes to the
+// OEM CarPlay status signals.
 //
 // Receiving. The device manager's receive thread (vDevMgrProcessRcvThread)
 // runs inside jciCARPLAY and takes every iAP2 event off a System V message
@@ -99,13 +99,22 @@ void resolve_all_once(void)
     if (!g_real_startnavi) g_real_startnavi = (pfn4)resolve_oem("eDevMgriPodStartNaviRouteGuidenceUpdates");
 }
 
+void carplay_status_start(void);
+bool g_cp_subscribed = false;
+
 // Repeats the route guidance request every 5 seconds, alternating the third
-// argument between 0 and 0x5555.
+// argument between 0 and 0x5555. It also subscribes to the CarPlay status
+// signals (see carplay_status_start), here rather than in arm_navi so that
+// jciCARPLAY's own thread never waits for the HMI bus. If that fails, as it
+// can early in a cold boot, it is tried again with each request for the
+// first 5 minutes.
 void *navi_retry_thread(void *)
 {
+    carplay_status_start();
     int n = 0;
     for (;;) {
         sleep(5);
+        if (!g_cp_subscribed && n < 60) carplay_status_start();
         if (!g_real_startnavi || !g_procH) continue;
         void *p3 = (n & 1) ? (void *)0x5555 : (void *)0;
         int rc = g_real_startnavi(g_procH, g_devH, p3, (void *)0);
@@ -142,7 +151,6 @@ pfn_cp_enable g_cp_tbt_enable      = nullptr;
 pfn_cp_enable g_cp_deactive_enable = nullptr;
 void *g_cp_hmi_conn   = nullptr;
 void *g_cp_client_lib = nullptr;
-bool  g_cp_subscribed = false;
 
 void cp_hmi_err(void *conn, void *closure)
 { (void)conn; (void)closure; LOGW("carplay_status: HMI bus error cb (non-fatal)"); }
@@ -178,9 +186,10 @@ void *cp_resolve(const char *name)
     return p;
 }
 
-// Subscribes once to the two signals on the HMI bus. Best effort: if any step
-// fails, guidance still reaches the HUD, but the HUD keeps the last maneuver
-// after navigation ends.
+// Subscribes to the two signals on the HMI bus; does nothing once subscribed.
+// Called on navi_retry_thread only. Best effort: if any step fails, guidance
+// still reaches the HUD, and the HUD sender clears it once the guidance stops
+// (see hud/hud_send.cpp).
 void carplay_status_start(void)
 {
     if (g_cp_subscribed) return;
@@ -224,7 +233,6 @@ void arm_navi(const char *from, void *procH, void *devH)
         g_navi_armed = true;
         LOGD("arm_navi from %s: StartNaviRouteGuidence(procH=%p devH=%p 0)", from, procH, devH);
         hud_send_start();         // the HUD side must be up before maneuvers arrive
-        carplay_status_start();   // to clear the HUD when navigation ends
         if (g_real_startnavi) {
             int rc = g_real_startnavi(procH, devH, (void *)0, (void *)0);
             LOGD("StartNaviRouteGuidence rc=%d; spawning retry+watch", rc);
