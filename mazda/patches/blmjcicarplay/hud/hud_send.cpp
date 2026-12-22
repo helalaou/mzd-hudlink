@@ -191,6 +191,15 @@ constexpr const char *kBusName = "com.jci.carplay.hud";
 constexpr uint32_t kUnlistedClearTicks = HUDLINK_UNLISTED_CLEAR_MS / HUDLINK_TICK_MS;
 constexpr uint32_t kQuietClearTicks    = HUDLINK_QUIET_CLEAR_MS / HUDLINK_TICK_MS;
 
+// True if at least `ticks` ticks passed from `since` to `now`. Signed, since
+// `since` can be newer than `now`: the sender reads the tick first, and a
+// tick and a guidance message can come before it reads `since`. Unsigned,
+// that would count as about 4 billion ticks and clear the HUD at once.
+bool ticks_passed(uint32_t now, uint32_t since, uint32_t ticks)
+{
+    return static_cast<int32_t>(now - since) >= static_cast<int32_t>(ticks);
+}
+
 // Reaching the service bus (see sender_main): the wait after the first
 // failed attempt, in milliseconds, which grows by as much again after each
 // attempt up to five times as long, and how long the sender keeps trying.
@@ -626,10 +635,12 @@ void *sender_main(void *)
             pending = kClearRoute;
         } else if (pending == kNoClear && has_distance(prev)) {
             if (!g_listing.load(std::memory_order_acquire) &&
-                now - g_unlisted_tick.load(std::memory_order_relaxed) >= kUnlistedClearTicks) {
+                ticks_passed(now, g_unlisted_tick.load(std::memory_order_relaxed),
+                             kUnlistedClearTicks)) {
                 LOGD("hud: the guidance lists no maneuver, clearing the HUD");
                 pending = kClearRoute;
-            } else if (now - g_guidance_tick.load(std::memory_order_relaxed) >= kQuietClearTicks) {
+            } else if (ticks_passed(now, g_guidance_tick.load(std::memory_order_relaxed),
+                                    kQuietClearTicks)) {
                 LOGD("hud: no guidance for %u s, clearing the HUD",
                      static_cast<unsigned>(kQuietClearTicks * HUDLINK_TICK_MS / 1000));
                 pending = (prev.turn_event == kTurnDestination) ? kClearRoute : kClearKeepRoute;
