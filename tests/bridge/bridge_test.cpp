@@ -418,6 +418,40 @@ void test_long_route_sent_a_few_at_a_time()
     }
 }
 
+void test_missing_maneuvers_are_waited_for_not_skipped()
+{
+    route({Man{1, kLeft, "R1"}, Man{2, kLeft, "R2"}, Man{3, kRight, "R3"},
+           Man{4, kStraight, "R4"}});
+    guidance(3, 300);
+    CHECK(wait_shown(HUD_RIGHT, "R3"));
+
+    // The HUD is cleared, which forgets the list, but the iPhone carries on
+    // with it: maneuvers 3 and 4 are not sent again.
+    hud_request_clear();
+    CHECK(wait_clear());
+    size_t n = frame_count();
+    guidance(3, 250);
+    maneuver(Man{5, kLeft, "R5"});
+    maneuver(Man{6, kArriveRight, "Home"});
+    sleep_ticks(6);
+    // R5 is not the next maneuver: showing it would point the wrong way.
+    CHECK(!shown_since(n, HUD_LEFT));
+
+    guidance(5, 300);
+    CHECK(wait_shown(HUD_LEFT, "R5"));
+}
+
+void test_context_entry_completes_the_way_to_the_next_turn()
+{
+    maneuver(Man{0, kStartRoute, "", "Head north"});
+    maneuver(Man{2, kRight, "Oak Ave"});
+    guidance(1, 300);
+    sleep_ticks(4);
+    CHECK(frame_count() == 1);   // maneuver 1 is not known yet
+    maneuver(Man{1, kFollowRoad, "Main St"});
+    CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
+}
+
 void test_next_maneuver_without_a_distance_is_not_drawn_with_the_old_one()
 {
     route({Man{1, kLeft, "Main St"}, Man{2, kRight, "Oak Ave"}});
@@ -668,6 +702,8 @@ const Test kTests[] = {
     TEST(same_route_again_after_a_clear),
     TEST(context_entries_before_the_first_turn),
     TEST(long_route_sent_a_few_at_a_time),
+    TEST(missing_maneuvers_are_waited_for_not_skipped),
+    TEST(context_entry_completes_the_way_to_the_next_turn),
     TEST(next_maneuver_without_a_distance_is_not_drawn_with_the_old_one),
     TEST(maneuver_sent_again_replaces_its_copy),
     TEST(maneuver_named_before_it_arrives_is_shown_with_its_distance),

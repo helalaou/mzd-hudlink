@@ -126,15 +126,19 @@ index 0 whenever it recalculates the route. That means an index is just a
 position in the latest list, not a stable ID, and a maneuver sent again with
 the same index replaces the earlier copy.
 
-The bridge buffers the maneuvers in the current list but skips the entries that
-only describe the road you're already on: types 0 NoTurn, 5 FollowRoad,
-11 StartRoute and 18 StartRouteWithUTurn. Index 0 is always one of these.
+The bridge buffers the maneuvers in the current list. Some entries only
+describe the road you're already on and are never shown: types 0 NoTurn,
+5 FollowRoad, 11 StartRoute and 18 StartRouteWithUTurn. Index 0 is always one
+of these.
 
 Each guidance message names the next maneuver, the head, in maneuverList[0].
-The HUD shows the buffered maneuver with the lowest index at or after the head,
-so when the head is one of the skipped entries, the maneuver after it is shown.
-If that maneuver isn't buffered yet, the HUD keeps showing what it already has
-and shows the maneuver, with the head's distance, as soon as it arrives. A new
+The HUD shows the head's maneuver, or, when the head is one of the entries
+that are never shown, the first maneuver after it that is shown. Every entry
+from the head up to that maneuver has to be buffered. If one is missing, for
+example because the HUD was cleared while the iPhone carried on with the list,
+the HUD keeps showing what it already has rather than skip to a later turn.
+It shows the maneuver, with the head's distance, as soon as the way to it is
+known. A new
 list doesn't use the old list's head; the HUD waits for the new list's own
 guidance, unless that guidance came just before the list, as it can at the
 start of a route.

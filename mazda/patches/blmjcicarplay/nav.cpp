@@ -21,12 +21,13 @@
 // latest list, not a stable id, and a maneuver sent again with the same index
 // replaces the earlier copy. The guidance message carries maneuverList[0],
 // the index of the next maneuver (the head), and that is what picks the
-// maneuver to show: the buffered maneuver with the lowest index at or after
-// the head. Index 0 and context entries are not buffered (see
-// is_context_type), so when the head is a context entry the maneuver after it
-// is shown. If nothing at or after the head is buffered yet, the HUD keeps
-// what it shows, and the maneuver is shown, with the head's distance, as soon
-// as it arrives.
+// maneuver to show: the head's own maneuver, or, when the head is a context
+// entry (see is_context_type) or index 0, the first maneuver after it that
+// is not one. Every maneuver from the head up to that one must be buffered:
+// if one is missing, as after the HUD was cleared while the iPhone carried on
+// with the list, the HUD keeps what it shows rather than skip to a later
+// turn, and the maneuver is shown, with the head's distance, as soon as the
+// way to it is known.
 //
 // Maneuver message layout (offsets from the start of the message, found by
 // disassembling the ipoddev producer on firmware 74.00.324):
@@ -119,9 +120,10 @@ struct Maneuver {
     int32_t  number;   // roundabout exit number (1..19); else 0
 };
 
-// One maneuver of the current list that can be shown.
+// One maneuver of the current list.
 struct BufManeuver {
     uint32_t idx;         // its index in the list, matched against the guidance head
+    bool     context;     // index 0 or a context entry: kept, never shown
     uint32_t mtype;
     uint32_t validInfo;
     Maneuver mv;
@@ -129,8 +131,7 @@ struct BufManeuver {
                           // leaves the road name empty
 };
 
-// The maneuvers of the current list that can be shown, in no particular
-// order. A list grows as the drive goes on, since the iPhone sends it a few
+// The maneuvers of the current list, in no particular order. A list grows as the drive goes on, since the iPhone sends it a few
 // maneuvers at a time. 256 is far more than are ever ahead of the car; when
 // the buffer is full, a maneuver the car has passed makes room (see
 // buf_slot).
@@ -249,18 +250,20 @@ int buf_slot(uint32_t idx)
     return (g_head_valid && g_buf[low].idx < g_head) ? low : -1;
 }
 
-// The maneuver to show for a guidance head: the buffered one with the lowest
-// index at or after the head. The head itself is not buffered when it is a
-// context entry (a route can start with one or two), and then the maneuver
-// after it is shown. Returns its position in g_buf, or -1 if none is buffered
-// yet.
+// The maneuver to show for a guidance head: the head's own, or, when the
+// head is index 0 or a context entry (a route can start with one or two), the
+// first maneuver after it that is not one. Returns its position in g_buf, or
+// -1 if a maneuver on the way to it is not buffered yet: one that is
+// missing could be the next turn.
 int select_by_head(uint32_t head)
 {
-    int best = -1;
-    for (int i = 0; i < g_buf_count; ++i) {
-        if (g_buf[i].idx >= head && (best < 0 || g_buf[i].idx < g_buf[best].idx)) best = i;
+    uint32_t idx = head;
+    for (int n = 0; n < g_buf_count; ++n, ++idx) {
+        int i = buf_find(idx);
+        if (i < 0) return -1;
+        if (!g_buf[i].context) return i;
     }
-    return best;
+    return -1;
 }
 
 // Passes g_buf[sel] to the HUD sender if it differs from what was last
@@ -386,7 +389,7 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
         char     text[kManeuverTextMax + 1];
         read_str(b, n, kManeuverTextOff, text, sizeof(text));
         Maneuver mv = classify(mtype, junction, jAngle, driveSide);
-        // Index 0 and context entries are not shown, so not buffered.
+        // Index 0 and context entries are buffered too, but never shown.
         const bool shown = idx != 0 && !is_context_type(mtype);
 
         LOGD("nav MAN idx=%u type=%u vi=0x%x jt=%u jAng=%d ev=%u side=%u ang=%d num=%d "
@@ -408,17 +411,11 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
             }
             g_list_shown = false;
         }
-        if (!shown) {
-            // An earlier copy of this index, if the iPhone sent one, is gone.
-            int i = buf_find(idx);
-            if (i >= 0) g_buf[i] = g_buf[--g_buf_count];
-            return;
-        }
-
         int i = buf_slot(idx);
         if (i < 0) { LOGW("nav: no room for maneuver %u", idx); return; }
         BufManeuver &e = g_buf[i];
-        e.idx = idx; e.mtype = mtype; e.validInfo = validInfo; e.mv = mv;
+        e.idx = idx; e.context = !shown;
+        e.mtype = mtype; e.validInfo = validInfo; e.mv = mv;
         // The road name of this maneuver, never of a later one. Apple leaves
         // it empty for many turns; show the instruction text then.
         strncpy(e.label, road[0] ? road : text, sizeof(e.label) - 1);
