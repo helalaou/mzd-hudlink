@@ -64,6 +64,8 @@ isn't part of this repository:
    [releases page](https://github.com/piotrmocko/mzd-v74-tweaks/releases) and
    unzip it to the root of the drive, following its README. Its `run.sh` starts
    the drive's `launcher.sh`.
+   Use 1.0.1 even though newer releases exist: HUDLink hasn't been tested with
+   the 2.0.0 files yet.
 2. Copy everything from `dist/usb/` to the root of the drive, replacing
    `launcher.sh` and `launcher.sh.md5`.
 3. On a Mac, delete the hidden `._` files macOS leaves on FAT32 drives (replace

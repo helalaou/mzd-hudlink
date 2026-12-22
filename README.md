@@ -33,9 +33,9 @@ models that came with CarPlay, and sources.
 - **Turn icons** for turns, forks, highway changes, ramps, U-turns, roundabouts
   with the exit to take, ferries and the destination.
 - **Road names** for the road you're turning onto.
-- **Speed and traffic signs** keep working next to the directions.
-- **Works with the navigation SD card.** With the card inserted, the HUD shows
-  CarPlay's directions along with the speed limit and road signs.
+- **Works with the navigation SD card.** The speed limit and road signs from the
+  card stay on the HUD next to CarPlay's directions. They don't come from
+  CarPlay: HUDLink only takes the turn, distance and road name from the iPhone.
 - **Wired or wireless CarPlay.** The bridge runs inside the head unit's own
   CarPlay process, so the connection type doesn't matter.
 - **Nothing on the phone.** No app to install and no internet connection
@@ -52,7 +52,7 @@ models that came with CarPlay, and sources.
 | Waze | Doesn't work: it sends no turns to the head unit ([why](#known-issues)) |
 | Wireless CarPlay | Works through a hub with smartBox firmware |
 | Wired CarPlay | Works |
-| Navigation SD card inserted | Works: speed limit and road signs stay on the HUD |
+| Navigation SD card inserted | Works: the card's speed limit and road signs stay on the HUD |
 | Colour windshield HUD and monochrome flip-up HUD | Both work |
 | Feet and miles, or meters and kilometers | Both, chosen when you build |
 
@@ -89,6 +89,9 @@ models that came with CarPlay, and sources.
    find /Volumes/MYDRIVE -name '._*' -delete
    ```
 
+   Use 1.0.1 even though newer releases exist: HUDLink hasn't been tested with
+   the 2.0.0 files yet.
+
 3. **Back up.** In the car, plug in the drive, press **Skip** at STEP 1, then
    **Open** and **Save** at STEP 2. Copy the `backup/` folder from the drive's
    `logs/check-<date>-<time>/` folder to your computer.
@@ -123,7 +126,8 @@ message formats and the installer's checks.
 In the author's CX-5, with the navigation SD card inserted, the HUD shows turn
 arrows, distance to the turn and road names, and the speed limit and road signs
 keep showing next to them. Apple Maps and Google Maps were last checked there on
-December 22, 2026, with the current code. The Mazda3 report
+December 22, 2026, with the current code, on a 20-minute drive. Longer drives
+with this version haven't been tested yet. The Mazda3 report
 confirms the guidance and the distance countdown on the flip-up HUD; its longer
 checks (navigation SD card, route recalculation, repeated power cycles) are
 still pending.
@@ -148,31 +152,33 @@ own theme changes, which aren't part of HUDLink.
 
 ## Bugs fixed since the fork
 
-These are the bridge bugs fixed so far. Each one has a test that runs on the
+HUDLink fixes all of these bridge bugs. Each fix has a test that runs on the
 build machine, and the [changelog](CHANGELOG.md) has the details.
 
-**Turns that were missing or stuck**
+**Missing or stuck turns**
 
-- The HUD froze partway through long routes, once 48 maneuvers had arrived.
-- A maneuver the iPhone sent again emptied the list and left the HUD stuck.
-- Routes that start with "follow the road" entries didn't show their first turn.
-- The HUD could stay dead for the whole drive after a cold boot.
+- Fixed the HUD freezing partway through long routes, once 48 maneuvers had
+  arrived.
+- Fixed the HUD getting stuck when the iPhone sent a maneuver again.
+- Fixed the missing first turn on routes that start with "follow the road"
+  entries.
+- Fixed the HUD staying dead for the whole drive after a cold boot.
 
 **Wrong turns or distances**
 
-- "0 m" flashed at the start of a route. Google Maps can start a route without
-  sending a distance, so its arrows are now drawn after 2 seconds even without
-  one.
-- A turn could be drawn with the previous turn's distance.
-- Distances over 100 km were dropped.
-- A later turn could be shown as the next one while maneuvers were missing.
-- Old turns could flash after a recalculation or at the start of a new route.
+- Fixed "0 m" flashing at the start of a route. If an app sends no distance, as
+  Google Maps can at the start of a route, the arrow still appears after 2
+  seconds.
+- Fixed turns being drawn with the previous turn's distance.
+- Fixed distances over 100 km being dropped.
+- Fixed a later turn being shown as the next one while maneuvers were missing.
+- Fixed old turns flashing after a recalculation or at the start of a new route.
 
 **A HUD that didn't clear**
 
-- The last turn stayed on the HUD after arriving, or when Waze took over.
-- A clear that failed, for example while switching to Android Auto, was never
-  tried again.
+- Fixed the last turn staying on the HUD after arriving, or when Waze took over.
+- Fixed failed clears never being tried again, for example while switching to
+  Android Auto.
 
 ## Documentation
 
@@ -196,8 +202,8 @@ at commit `9782e92`. Since the fork:
   why the HUD stayed blank.
 - Rewrote the installer from scratch: it tests the bridge on the head unit
   first, edits only what it needs to, and restores every file on uninstall.
-- Cleaned up the bridge's code, which is now about 350 lines shorter, and added
-  feet and miles, the off switch, Save logs with a backup, and leaner logging.
+- Cleaned up the bridge's code and added feet and miles, the off switch, Save
+  logs with a backup, and leaner logging.
 - Fixed the bridge bugs [listed above](#bugs-fixed-since-the-fork).
 - Added reproducible builds, a USB packaging script and tests that run on a
   fake head unit.
