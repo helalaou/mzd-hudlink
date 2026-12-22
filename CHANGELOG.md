@@ -71,6 +71,8 @@ Maps, with the navigation SD card inserted.
   attempt used to last until the head unit slept and woke. The subscription
   now also runs on the bridge's own thread, so arming never waits for the HMI
   bus on the CarPlay process's thread.
+- A maneuver whose distance has not come yet is no longer drawn with the
+  previous maneuver's distance: it waits for its own.
 - After a recalculation, the HUD no longer flashes the new route's maneuver
   that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the

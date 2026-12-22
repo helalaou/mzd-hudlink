@@ -418,6 +418,21 @@ void test_long_route_sent_a_few_at_a_time()
     }
 }
 
+void test_next_maneuver_without_a_distance_is_not_drawn_with_the_old_one()
+{
+    route({Man{1, kLeft, "Main St"}, Man{2, kRight, "Oak Ave"}});
+    guidance(1, 300);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    size_t n = frame_count();
+    guidance(2, 0);
+    sleep_ticks(6);
+    CHECK(!shown_since(n, HUD_RIGHT));
+
+    guidance(2, 100);
+    CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
+    CHECK(shows(last(), k100m));
+}
+
 void test_maneuver_sent_again_replaces_its_copy()
 {
     route({Man{1, kLeft, "Road 1"}, Man{2, kLeft, "Road 2"}, Man{3, kLeft, "Road 3"},
@@ -653,6 +668,7 @@ const Test kTests[] = {
     TEST(same_route_again_after_a_clear),
     TEST(context_entries_before_the_first_turn),
     TEST(long_route_sent_a_few_at_a_time),
+    TEST(next_maneuver_without_a_distance_is_not_drawn_with_the_old_one),
     TEST(maneuver_sent_again_replaces_its_copy),
     TEST(maneuver_named_before_it_arrives_is_shown_with_its_distance),
     TEST(guidance_before_the_list_at_route_start),

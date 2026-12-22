@@ -286,7 +286,9 @@ void emit_selection(int sel)
 }
 
 // Shows the maneuver for the current head, with the head's distance, once it
-// is buffered. Until then the HUD keeps what it shows.
+// is buffered. Until then the HUD keeps what it shows. A head with no
+// distance yet passes on none, so its maneuver waits for its own instead of
+// being drawn with the previous one's.
 void show_head(void)
 {
     if (!g_head_valid) return;
@@ -294,7 +296,7 @@ void show_head(void)
     if (sel < 0) return;
     g_list_shown = true;
     emit_selection(sel);
-    if (g_head_unit) hud_on_distance(g_head_disp, g_head_unit);
+    hud_on_distance(g_head_unit ? g_head_disp : 0, g_head_unit);
 }
 
 // The farthest distance shown, 5,000 km. The HUD frame holds up to 6,553.5
