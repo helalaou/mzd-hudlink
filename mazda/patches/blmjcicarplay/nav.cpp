@@ -436,6 +436,15 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
         g_unlisted = false;
         uint32_t head = read_u16(b, n, kManListOff);
         if (!g_head_valid || head != g_head) {
+            // Within a list the head only moves forward. A lower one after a
+            // maneuver was shown belongs to a new list whose maneuvers have
+            // not come yet, as when a route starts soon after the last one
+            // ended: the old maneuvers would be wrong for it.
+            if (g_head_valid && head < g_head && g_list_shown) {
+                LOGD("nav GUIDE head %u -> %u: a new list", g_head, head);
+                g_buf_count = 0;
+                g_list_shown = false;
+            }
             g_head = head;
             g_head_valid = true;
             g_head_unit = 0;

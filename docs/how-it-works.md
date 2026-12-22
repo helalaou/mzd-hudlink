@@ -141,7 +141,9 @@ It shows the maneuver, with the head's distance, as soon as the way to it is
 known. A new
 list doesn't use the old list's head; the HUD waits for the new list's own
 guidance, unless that guidance came just before the list, as it can at the
-start of a route.
+start of a route. Within a list the head only moves forward, so a lower head
+after a maneuver was shown means a new list is coming, and the old list's
+maneuvers are dropped.
 
 The road name comes from the selected maneuver. Apple leaves it empty for many
 turns, and in that case the instruction text is shown instead.

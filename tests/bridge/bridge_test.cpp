@@ -418,6 +418,24 @@ void test_long_route_sent_a_few_at_a_time()
     }
 }
 
+void test_new_route_soon_after_arriving_does_not_show_the_old_one()
+{
+    route({Man{1, kLeft, "Old 1"}, Man{2, kArriveRight, "Home"}});
+    guidance(2, 30);
+    CHECK(wait_shown(HUD_DESTINATION_RIGHT, "Home"));
+
+    // A new route within two minutes of arriving, whose guidance comes before
+    // its list. Its head is lower than the old one: it is a new list.
+    size_t n = frame_count();
+    guidance(1, 300);
+    sleep_ticks(4);
+    CHECK(!shown_since(n, HUD_LEFT));
+    route({Man{1, kRight, "New 1"}});
+    CHECK(wait_shown(HUD_RIGHT, "New 1"));
+    CHECK(shows(last(), k300m));
+    CHECK(!shown_since(n, HUD_LEFT));
+}
+
 void test_missing_maneuvers_are_waited_for_not_skipped()
 {
     route({Man{1, kLeft, "R1"}, Man{2, kLeft, "R2"}, Man{3, kRight, "R3"},
@@ -702,6 +720,7 @@ const Test kTests[] = {
     TEST(same_route_again_after_a_clear),
     TEST(context_entries_before_the_first_turn),
     TEST(long_route_sent_a_few_at_a_time),
+    TEST(new_route_soon_after_arriving_does_not_show_the_old_one),
     TEST(missing_maneuvers_are_waited_for_not_skipped),
     TEST(context_entry_completes_the_way_to_the_next_turn),
     TEST(next_maneuver_without_a_distance_is_not_drawn_with_the_old_one),

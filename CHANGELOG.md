@@ -71,6 +71,8 @@ Maps, with the navigation SD card inserted.
   attempt used to last until the head unit slept and woke. The subscription
   now also runs on the bridge's own thread, so arming never waits for the HMI
   bus on the CarPlay process's thread.
+- A route started soon after the last one ended no longer shows the old
+  route's turns when its guidance comes before its maneuvers.
 - If maneuvers between the car and the next one the bridge knows are missing,
   for example after the HUD was cleared while the iPhone carried on with the
   route, the HUD waits for them instead of showing a later turn as the next
