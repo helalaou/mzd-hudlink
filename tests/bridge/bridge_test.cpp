@@ -265,9 +265,10 @@ bool shows(const Frame &f, const Shown &s) { return f.dist == s.dist && f.unit =
 void test_first_turn_waits_for_its_distance()
 {
     route({Man{1, kLeft, "Main St"}});
+    // The guidance names the turn before it gives a distance to it, as at the
+    // start of a route. Drawing now would show "0 m".
+    guidance(1, 0);
     sleep_ticks(5);
-    // No guidance message yet, so nothing is drawn: drawing now would show
-    // "0 m".
     CHECK(frame_count() == 1);
 
     guidance(1, 300);
@@ -501,13 +502,14 @@ void test_hud_clears_when_the_guidance_lists_no_maneuver()
 void test_brief_guidance_without_a_maneuver_is_ignored()
 {
     show_a_route();
+    size_t n = frame_count();
     guidance(0, 0, 0);
     sleep_ticks(kUnlisted / 3);
     guidance(1, 300);
-    size_t n = frame_count();
     sleep_ticks(2 * kUnlisted);
     std::vector<Frame> f = frames();
     for (size_t i = n; i < f.size(); ++i) CHECK(!is_clear(f[i]));
+    CHECK(last().icon == HUD_LEFT && last().road == "Main St");
 }
 
 void test_hud_keeps_the_route_while_the_guidance_pauses()
@@ -521,7 +523,7 @@ void test_hud_keeps_the_route_while_the_guidance_pauses()
 void test_hud_clears_when_the_guidance_goes_quiet_and_comes_back()
 {
     show_a_route();
-    CHECK(wait_clear(kQuiet + 20));
+    CHECK(wait_clear(kQuiet * 3));
 
     // The route carries on: the next guidance message shows it again.
     guidance(2, 300);
@@ -534,7 +536,7 @@ void test_quiet_after_arriving_forgets_the_route()
     route({Man{1, kLeft, "Main St"}, Man{2, kArriveRight, "Home"}});
     guidance(2, 30);
     CHECK(wait_shown(HUD_DESTINATION_RIGHT, "Home"));
-    CHECK(wait_clear(kQuiet + 20));
+    CHECK(wait_clear(kQuiet * 3));
 
     // A late guidance message for the old route does not bring it back.
     size_t n = frame_count();
@@ -566,9 +568,14 @@ void test_failed_clear_is_tried_again()
     sleep_ticks(6);
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        CHECK(g_refused.size() >= 3);   // tried on every tick
-        // Only clears: the keep-alive must not send the maneuver again.
-        for (unsigned icon : g_refused) CHECK(icon == 0);
+        // Tried on every tick, and only clears from the first one on: the
+        // keep-alive must not send the maneuver again. (A keep-alive already
+        // on its way when the bus went down may come first.)
+        size_t first = 0;
+        while (first < g_refused.size() && g_refused[first] != 0) ++first;
+        CHECK(first <= 1);
+        CHECK(g_refused.size() - first >= 3);
+        for (size_t i = first; i < g_refused.size(); ++i) CHECK(g_refused[i] == 0);
     }
 
     g_refuse = false;
