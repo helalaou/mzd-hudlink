@@ -191,6 +191,25 @@ constexpr const char *kBusName = "com.jci.carplay.hud";
 constexpr uint32_t kUnlistedClearTicks = HUDLINK_UNLISTED_CLEAR_MS / HUDLINK_TICK_MS;
 constexpr uint32_t kQuietClearTicks    = HUDLINK_QUIET_CLEAR_MS / HUDLINK_TICK_MS;
 
+// How long a new maneuver waits for its distance before it is drawn without
+// one, in milliseconds (see sender_main). Apple Maps sends the distance within
+// a second of a new maneuver. Google Maps sent none in the car's logs, the
+// whole time its next maneuver was the start of the route, and its arrows
+// must still show.
+#ifndef HUDLINK_DISTANCE_WAIT_MS
+#define HUDLINK_DISTANCE_WAIT_MS 2000
+#endif
+constexpr uint32_t kDistanceWaitTicks = HUDLINK_DISTANCE_WAIT_MS / HUDLINK_TICK_MS;
+
+// The unit of a maneuver drawn without a distance: the smallest unit of the
+// build, so the HUD shows "0 ft" or "0 m" until the distance comes, as it
+// did before the sender waited for distances.
+#if HUDLINK_IMPERIAL
+constexpr uint8_t kNoDistanceUnit = 5;   // feet
+#else
+constexpr uint8_t kNoDistanceUnit = 1;   // metres
+#endif
+
 // True if at least `ticks` ticks passed from `since` to `now`. Signed, since
 // `since` can be newer than `now`: the sender reads the tick first, and a
 // tick and a guidance message can come before it reads `since`. Unsigned,
@@ -418,18 +437,17 @@ bool send_one(const NaviSnapshot &cur,
         if (side_idx < 0 || side_idx > 2) side_idx = 2;
         icon = kTurnIcons[cur.turn_event][side_idx];
     }
-    // The sender only passes frames with a distance (see has_distance), so
-    // the unit fallback is a safeguard: never send unit 0 with a maneuver.
-    // Clamp the distance to 16 bits so a far-away maneuver cannot wrap round
-    // to a small number.
-    int32_t draw = cur.distance_dec;
+    // A maneuver without a distance (drawn once kDistanceWaitTicks passed)
+    // shows 0 in the smallest unit: never send unit 0 with a maneuver. Clamp
+    // the distance to 16 bits so a far-away maneuver cannot wrap round to a
+    // small number.
+    int32_t draw = cur.distance_unit ? cur.distance_dec : 0;
     if (draw < 0)      draw = 0;
     if (draw > 0xFFFF) draw = 0xFFFF;
     VbsNaviHudDisplay disp = {};
     disp.nextManeuverInfo = icon;
     disp.distanceValue    = static_cast<uint16_t>(draw);
-    disp.distanceUnit     = cur.distance_unit ? cur.distance_unit
-                                              : static_cast<uint8_t>(1);
+    disp.distanceUnit     = cur.distance_unit ? cur.distance_unit : kNoDistanceUnit;
     disp.text_ID3         = sync_bit;
 
     // Like the built-in navigation (thUpdateGuidanceChangeToHUD), always send
@@ -458,13 +476,29 @@ enum Clear { kNoClear, kClearRoute, kClearKeepRoute };
 // The Android Auto turn event for the destination (see kTurnIcons).
 constexpr uint32_t kTurnDestination = 19;
 
-// A maneuver is only drawn together with its distance. At the start of a
+// A new maneuver is drawn together with its distance. At the start of a
 // route, CarPlay can send the first maneuver before the first valid distance;
 // drawing it then would show "0 m" (or, on a later route, the last distance
-// of the route before). Until the distance arrives, the HUD stays as it is.
+// of the route before). So the HUD stays as it is until the distance arrives,
+// for up to kDistanceWaitTicks: some apps send none for a while, and their
+// maneuver is then drawn without one.
 bool has_distance(const NaviSnapshot &s)
 {
     return s.distance_unit != 0;
+}
+
+// The snapshot names a maneuver: nav.cpp always passes a road name, at least
+// a space, and a reset leaves it empty.
+bool has_maneuver(const NaviSnapshot &s)
+{
+    return s.road_name[0] != '\0';
+}
+
+bool same_maneuver(const NaviSnapshot &a, const NaviSnapshot &b)
+{
+    return std::strncmp(a.road_name, b.road_name, sizeof(a.road_name)) == 0 &&
+           a.turn_event == b.turn_event && a.turn_side == b.turn_side &&
+           a.turn_number == b.turn_number && a.turn_angle == b.turn_angle;
 }
 
 // Sends an empty frame and a blank road name, which clears the HUD. Used at
@@ -589,7 +623,10 @@ void *sender_main(void *)
         LOGC("hud sender: failed to start the keep-alive ticker (the HUD still updates on changes)");
     }
 
-    NaviSnapshot prev = {};
+    NaviSnapshot prev = {};            // what the HUD shows
+    bool         drawn = false;        // prev is a maneuver on the HUD
+    bool         waiting = false;      // a new maneuver waits for its distance...
+    uint32_t     wait_since = 0;       // ...since this tick
     uint8_t      sync_bit = 0;
     uint32_t     last_processed = 0;
     uint32_t     last_tick = 0;
@@ -633,7 +670,7 @@ void *sender_main(void *)
         if (g_clear_req.exchange(false, std::memory_order_relaxed)) {
             LOGD("hud: navigation ended, clearing the HUD");
             pending = kClearRoute;
-        } else if (pending == kNoClear && has_distance(prev)) {
+        } else if (pending == kNoClear && drawn) {
             if (!g_listing.load(std::memory_order_acquire) &&
                 ticks_passed(now, g_unlisted_tick.load(std::memory_order_relaxed),
                              kUnlistedClearTicks)) {
@@ -655,9 +692,11 @@ void *sender_main(void *)
             // in the meantime are dropped: after the reset, the decoder
             // passes the route on again if it carries on.
             last_processed = s2;
-            if (send_clear(sync_bit) || !has_distance(prev)) {
+            if (send_clear(sync_bit) || !drawn) {
                 g_have_guidance.store(false, std::memory_order_relaxed);
                 prev = {};
+                drawn = false;
+                waiting = false;
                 // Until the decoder has reset (hud_on_reset), what it passes
                 // on can still be the cleared maneuver: a message it was
                 // handling during the clear. Such updates are dropped below.
@@ -669,19 +708,34 @@ void *sender_main(void *)
                    snap.clear_epoch != g_clear_epoch.load(std::memory_order_relaxed)) {
             // From before the decoder caught up with the latest clear.
             last_processed = s2;
-        } else if (s2 != last_processed) {
-            if (has_distance(snap)) {
+        } else if (s2 != last_processed || waiting) {
+            // A change, or a tick while a maneuver waits for its distance.
+            // While it waits, nothing is sent and prev is left alone, so the
+            // maneuver still counts as new (and makes the HUD redraw) once
+            // it is drawn.
+            last_processed = s2;
+            if (!has_maneuver(snap)) {
+                waiting = false;   // nothing to draw, as after a reset
+            } else if (has_distance(snap)) {
                 send_one(snap, prev, sync_bit, /*force=*/false);
                 prev = snap;
-            } else {
-                // Not sent, and prev is left alone, so the maneuver still
-                // counts as new (and makes the HUD redraw) once its distance
-                // arrives.
+                drawn = true;
+                waiting = false;
+            } else if (drawn && !has_distance(prev) && same_maneuver(snap, prev)) {
+                waiting = false;   // already drawn without a distance
+            } else if (!waiting) {
+                waiting = true;
+                wait_since = now;
                 LOGD("hud: waiting for the distance before drawing the maneuver");
+            } else if (ticks_passed(now, wait_since, kDistanceWaitTicks)) {
+                LOGD("hud: no distance came in %u ms, drawing the maneuver without one",
+                     static_cast<unsigned>(HUDLINK_DISTANCE_WAIT_MS));
+                send_one(snap, prev, sync_bit, /*force=*/false);
+                prev = snap;
+                drawn = true;
+                waiting = false;
             }
-            last_processed = s2;
-        } else if (g_have_guidance.load(std::memory_order_relaxed) &&
-                   has_distance(prev)) {
+        } else if (g_have_guidance.load(std::memory_order_relaxed) && drawn) {
             // Woken by the ticker with nothing new: send the last frame again.
             // A failed send is not retried before then, and the connection is
             // not remade: the keep-alive sends again once the bus is back.

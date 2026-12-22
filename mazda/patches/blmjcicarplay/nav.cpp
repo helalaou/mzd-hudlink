@@ -150,6 +150,7 @@ uint32_t g_head_unit  = 0;   // its unit; 0 while there is none for this head
 bool     g_list_shown = false;
 // The latest guidance message listed no maneuver (only for the log).
 bool     g_unlisted   = false;
+int      g_dist_given = -1;     // the last guidance gave a distance: 1 yes, 0 no (for the log)
 
 // Maps a maneuver type and its junction fields to the HUD's turn event, side
 // and angle.
@@ -453,9 +454,15 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n)
         }
         int32_t  disp;
         uint32_t unit;
-        if (display_distance((int32_t)read_u32(b, n, kGuidanceDistOff), disp, unit)) {
+        const int32_t metres = (int32_t)read_u32(b, n, kGuidanceDistOff);
+        const bool given = display_distance(metres, disp, unit);
+        if (given) {
             g_head_disp = disp;
             g_head_unit = unit;
+        }
+        if ((given ? 1 : 0) != g_dist_given) {
+            LOGD("nav GUIDE distance %s (%d m, head %u)", given ? "given" : "none", metres, head);
+            g_dist_given = given ? 1 : 0;
         }
         show_head();
     }

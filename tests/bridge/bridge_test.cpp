@@ -253,12 +253,14 @@ const Shown k300m = {2, 2};       // 0.19 mi -> 0.2 mi
 const Shown k1234m = {8, 2};      // 0.77 mi -> 0.8 mi
 const Shown k100m = {3300, 5};    // 328 ft -> 330 ft
 const Shown k150km = {932, 2};    // 93.2 mi
+const Shown kNone = {0, 5};       // no distance: 0 ft
 #else
 // Metres below 1 km, then kilometres to one decimal place.
 const Shown k300m = {3000, 1};
 const Shown k1234m = {12, 3};
 const Shown k100m = {1000, 1};
 const Shown k150km = {1500, 3};
+const Shown kNone = {0, 1};       // no distance: 0 m
 #endif
 
 bool shows(const Frame &f, const Shown &s) { return f.dist == s.dist && f.unit == s.unit; }
@@ -488,6 +490,45 @@ void test_next_maneuver_without_a_distance_is_not_drawn_with_the_old_one()
     guidance(2, 100);
     CHECK(wait_shown(HUD_RIGHT, "Oak Ave"));
     CHECK(shows(last(), k100m));
+}
+
+void test_route_without_distances_is_still_drawn()
+{
+    // Google Maps in the car's logs: the guidance keeps naming the start of
+    // the route as the next maneuver and never gives a distance.
+    route({Man{1, kRight, "Loretta St"}, Man{2, kLeft, "Murray Ave"}});
+    guidance(0, 0, 2);
+    sleep_ticks(5);
+    CHECK(frame_count() == 1);   // first it waits for a distance
+    for (int i = 0; i < 15; ++i) { guidance(0, 0, 2); sleep_ticks(1); }
+    CHECK(wait_shown(HUD_RIGHT, "Loretta St"));
+    CHECK(shows(last(), kNone));
+    // A distance that comes later is shown.
+    guidance(0, 300, 2);
+    CHECK(wait_for([]() { return shows(last(), k300m); }));
+}
+
+void test_wait_for_a_distance_ends_without_more_messages()
+{
+    route({Man{1, kLeft, "Main St"}});
+    guidance(1, 0);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    CHECK(shows(last(), kNone));
+}
+
+void test_maneuver_without_a_distance_is_repeated_and_cleared()
+{
+    route({Man{1, kLeft, "Main St"}});
+    guidance(1, 0);
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    size_t n = frame_count();
+    sleep_ticks(6);
+    std::vector<Frame> f = frames();
+    CHECK(f.size() >= n + 3);
+    for (size_t i = n; i < f.size(); ++i)
+        CHECK(f[i].icon == HUD_LEFT && f[i].road == "Main St" && shows(f[i], kNone));
+    guidance(1, 0, 0);   // the guidance lists no maneuver any more
+    CHECK(wait_clear());
 }
 
 void test_maneuver_sent_again_replaces_its_copy()
@@ -766,6 +807,9 @@ const Test kTests[] = {
     TEST(missing_maneuvers_are_waited_for_not_skipped),
     TEST(context_entry_completes_the_way_to_the_next_turn),
     TEST(next_maneuver_without_a_distance_is_not_drawn_with_the_old_one),
+    TEST(route_without_distances_is_still_drawn),
+    TEST(wait_for_a_distance_ends_without_more_messages),
+    TEST(maneuver_without_a_distance_is_repeated_and_cleared),
     TEST(maneuver_sent_again_replaces_its_copy),
     TEST(maneuver_named_before_it_arrives_is_shown_with_its_distance),
     TEST(guidance_before_the_list_at_route_start),

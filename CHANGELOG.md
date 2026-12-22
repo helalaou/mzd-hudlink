@@ -79,11 +79,14 @@ Maps, with the navigation SD card inserted.
   route, the HUD waits for them instead of showing a later turn as the next
   one.
 - A maneuver whose distance has not come yet is no longer drawn with the
-  previous maneuver's distance: it waits for its own.
+  previous maneuver's distance: it waits for its own, for up to 2 seconds.
 - After a recalculation, the HUD no longer flashes the new route's maneuver
   that has the old route's position in the list.
 - The HUD no longer shows "0 m", or the previous route's last distance, at the
-  start of a route: a maneuver is only drawn once its distance has arrived.
+  start of a route: a maneuver waits up to 2 seconds for its distance. An app
+  that sends no distance, as Google Maps did in the car while the next
+  maneuver was the start of the route, still gets its arrows, with 0 ft or 0 m
+  until a distance comes.
   Cyphnx described the "0 m" frame in the
   [v2.0.0-imperial release notes](https://github.com/KidMixer/mazda-carplay-hud/releases/tag/v2.0.0-imperial)
   of mazda-carplay-hud.
