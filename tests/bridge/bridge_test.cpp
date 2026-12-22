@@ -709,6 +709,27 @@ void bus_never_comes_up()
     g_expect_no_hud = true;
 }
 
+void bus_down_while_the_route_starts()
+{
+    g_connect_fails = 1000000;
+    g_expect_no_hud = true;
+}
+
+void test_clear_asked_for_before_reaching_the_hud_does_not_wipe_the_route()
+{
+    // At the start of the session CarPlay said nobody was giving directions,
+    // then a route started, all before the sender reached the HUD.
+    hud_request_clear();
+    route({Man{1, kLeft, "Main St"}, Man{2, kRight, "Oak Ave"}});
+    guidance(1, 300);
+    g_connect_fails = 0;
+    CHECK(wait_shown(HUD_LEFT, "Main St"));
+    sleep_ticks(6);
+    std::vector<Frame> f = frames();
+    for (const Frame &fr : f) CHECK(!is_clear(fr));
+    CHECK(last().icon == HUD_LEFT);
+}
+
 void test_sender_stops_trying_in_the_end()
 {
     usleep((kGiveUpMs + 50 * kRetryMs) * 1000);
@@ -759,6 +780,8 @@ const Test kTests[] = {
     TEST(failed_clear_is_tried_again),
     TEST(failed_clear_with_nothing_shown_is_not_repeated),
     TEST_AFTER(bus_comes_up_late, hud_is_reached_after_a_cold_boot),
+    TEST_AFTER(bus_down_while_the_route_starts,
+               clear_asked_for_before_reaching_the_hud_does_not_wipe_the_route),
     TEST_AFTER(bus_never_comes_up, sender_stops_trying_in_the_end),
 };
 

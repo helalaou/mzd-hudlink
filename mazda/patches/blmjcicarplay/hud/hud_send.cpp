@@ -569,6 +569,11 @@ void *sender_main(void *)
     }
     LOGD("hud sender: HUD plumbing ready (OEM transport)");
 
+    // A clear asked for while the sender was still trying to connect is out
+    // of date: a route may have started since, and the start-up clear below
+    // already clears the HUD if none is shown.
+    g_clear_req.store(false, std::memory_order_relaxed);
+
     if (pthread_create(&g_ticker_thread, nullptr, ticker_main, nullptr) == 0) {
         g_ticker_up = true;
     } else {

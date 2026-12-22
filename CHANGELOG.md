@@ -70,7 +70,8 @@ Maps, with the navigation SD card inserted.
   subscription to CarPlay's status signals is tried again too. One failed
   attempt used to last until the head unit slept and woke. The subscription
   now also runs on the bridge's own thread, so arming never waits for the HMI
-  bus on the CarPlay process's thread.
+  bus on the CarPlay process's thread. A clear asked for while the sender was
+  still connecting no longer wipes a route that started meanwhile.
 - A route started soon after the last one ended no longer shows the old
   route's turns when its guidance comes before its maneuvers.
 - If maneuvers between the car and the next one the bridge knows are missing,
