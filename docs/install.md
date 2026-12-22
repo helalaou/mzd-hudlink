@@ -124,8 +124,9 @@ Free up some space and run Save logs again before you install.
    drive while the screen is black.
 
 After the reboot, start a route in Apple Maps or Google Maps. The arrow, the
-distance and the road name appear on the HUD as soon as guidance starts, and
-the HUD clears when guidance ends.
+distance and the road name appear on the HUD within a few seconds of guidance
+starting, and the HUD clears when guidance ends. Google Maps may show 0 ft or 0 m
+until it sends the first distance.
 
 ## What Install changes
 
@@ -179,8 +180,8 @@ Try these steps in order:
 
 1. If your car has the navigation SD card, check that the built-in navigation's
    directions appear on the HUD. That confirms the HUD itself is on.
-2. Use Apple Maps or Google Maps. Waze doesn't send route guidance to the car,
-   and if it's open in the background, close it
+2. Use Apple Maps or Google Maps. Waze doesn't send its turns to the car, and if
+   it's open in the background, close it
    ([mazda-carplay-hud#10](https://github.com/KidMixer/mazda-carplay-hud/issues/10)).
 3. Close the navigation app and reopen it from the head unit.
 4. In your iPhone's CarPlay settings, forget the car and pair it again.

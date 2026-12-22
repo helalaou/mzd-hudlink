@@ -43,6 +43,21 @@ models that came with CarPlay, and sources.
 - **Off switch.** If CarPlay crashes while the bridge is running, the bridge
   turns itself off until it is installed again. CarPlay keeps working.
 
+## What works
+
+| | Status |
+|---|---|
+| Apple Maps | Works: arrow, distance and road name |
+| Google Maps | Works: arrow, distance and road name |
+| Waze | Doesn't work: it sends no turns to the head unit ([why](#known-issues)) |
+| Wireless CarPlay | Works through a hub with smartBox firmware |
+| Wired CarPlay | Works |
+| Navigation SD card inserted | Works: speed limit and road signs stay on the HUD |
+| Colour windshield HUD and monochrome flip-up HUD | Both work |
+| Feet and miles, or meters and kilometers | Both, chosen when you build |
+
+[Tested](#tested) lists the cars behind this table.
+
 ## Requirements
 
 - A Mazda with the first-generation Mazda Connect head unit (CMU150) on
@@ -102,12 +117,13 @@ message formats and the installer's checks.
 
 | Car | Head unit | HUD | CarPlay | Navigation SD card | Working apps |
 |---|---|---|---|---|---|
-| The author's car | CMU150, firmware 74.00.324A, North America | Colour windshield HUD | Wireless, through a third-party hub with smartBox firmware (Carabc "smartbox bfcf") | Inserted | Apple Maps, Google Maps |
+| The author's Mazda CX-5 | CMU150, firmware 74.00.324A, North America | Colour windshield HUD | Wireless, through a third-party hub with smartBox firmware (Carabc "smartbox bfcf") | Inserted | Apple Maps, Google Maps |
 | 2017 Mazda3 Grand Touring hatchback (BN), [reported by a user](https://github.com/helalaou/mzd-hudlink/issues/2) | CMU150, firmware 74.00.324A, North America | Monochrome flip-up HUD | Wired, through an aftermarket USB hub | Removed | Apple Maps, Google Maps |
 
-In the author's car, with the navigation SD card inserted, the HUD shows turn
+In the author's CX-5, with the navigation SD card inserted, the HUD shows turn
 arrows, distance to the turn and road names, and the speed limit and road signs
-keep showing next to them. The Mazda3 report
+keep showing next to them. Apple Maps and Google Maps were last checked there on
+December 22, 2026, with the current code. The Mazda3 report
 confirms the guidance and the distance countdown on the flip-up HUD; its longer
 checks (navigation SD card, route recalculation, repeated power cycles) are
 still pending.
@@ -118,14 +134,45 @@ own theme changes, which aren't part of HUDLink.
 
 ## Known issues
 
-- **Waze doesn't work.** It never sends route guidance to the car, and if it's
-  left open in the background it can keep the last turn on the HUD. Closing
-  Waze clears it
-  ([mazda-carplay-hud#10](https://github.com/KidMixer/mazda-carplay-hud/issues/10)).
+- **Waze doesn't work.** Logs from the author's CX-5 show Waze taking over
+  CarPlay's turn-by-turn session without listing a single turn, so there is
+  nothing for HUDLink to draw. Apple Maps and Google Maps send their turns over
+  the same connection. A
+  [Mazda6 owner's logs](https://github.com/KidMixer/mazda-carplay-hud/issues/10)
+  show the same. It would need a change in what Waze sends. If Waze takes over
+  during a route, HUDLink clears the last turn instead of leaving it on the HUD.
 - **Some wireless adapters block route guidance.** A Carlinkit CPC200-U2W
   leaves the HUD blank; adapters with smartBox firmware work
   ([mazda-carplay-hud#2](https://github.com/KidMixer/mazda-carplay-hud/issues/2)).
 - **Only firmware 74.00.324 is supported.** The installer refuses anything else.
+
+## Bugs fixed since the fork
+
+These are the bridge bugs fixed so far. Each one has a test that runs on the
+build machine, and the [changelog](CHANGELOG.md) has the details.
+
+**Turns that were missing or stuck**
+
+- The HUD froze partway through long routes, once 48 maneuvers had arrived.
+- A maneuver the iPhone sent again emptied the list and left the HUD stuck.
+- Routes that start with "follow the road" entries didn't show their first turn.
+- The HUD could stay dead for the whole drive after a cold boot.
+
+**Wrong turns or distances**
+
+- "0 m" flashed at the start of a route. Google Maps can start a route without
+  sending a distance, so its arrows are now drawn after 2 seconds even without
+  one.
+- A turn could be drawn with the previous turn's distance.
+- Distances over 100 km were dropped.
+- A later turn could be shown as the next one while maneuvers were missing.
+- Old turns could flash after a recalculation or at the start of a new route.
+
+**A HUD that didn't clear**
+
+- The last turn stayed on the HUD after arriving, or when Waze took over.
+- A clear that failed, for example while switching to Android Auto, was never
+  tried again.
 
 ## Documentation
 
@@ -151,6 +198,7 @@ at commit `9782e92`. Since the fork:
   first, edits only what it needs to, and restores every file on uninstall.
 - Cleaned up the bridge's code, which is now about 350 lines shorter, and added
   feet and miles, the off switch, Save logs with a backup, and leaner logging.
+- Fixed the bridge bugs [listed above](#bugs-fixed-since-the-fork).
 - Added reproducible builds, a USB packaging script and tests that run on a
   fake head unit.
 
