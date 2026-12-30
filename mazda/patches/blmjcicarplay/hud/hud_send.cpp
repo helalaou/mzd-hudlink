@@ -296,6 +296,9 @@ uint8_t roundabout_icon(int32_t degrees, int32_t side_index_lr)
     // right -> 40, left -> 46, back -> 37.
     int32_t d = (180 - degrees) % 360;
     if (d < 0) d += 360;
+    // The left-hand traffic icons are the mirror image and go round clockwise:
+    // left -> 52, straight on -> 55, right -> 58.
+    if (side_index_lr == 0 && d != 0) d = 360 - d;
     uint8_t nearest = static_cast<uint8_t>(((d + 15) / 30) % 12);
     uint8_t offset  = (side_index_lr == 0) ? 49 : 37;
     return static_cast<uint8_t>(nearest + offset);

@@ -337,7 +337,10 @@ void test_icons()
            Man{2, kArriveRight, "B"},
            Man{3, kRoundaboutExit2, "C", "", 0, 1, 90},     // right-hand traffic
            Man{4, kRoundaboutExit2, "D", "", 0, 1, 0},
-           Man{5, kRoundaboutExit2, "E", "", 0, 1, -90}});
+           Man{5, kRoundaboutExit2, "E", "", 0, 1, -90},
+           Man{6, kRoundaboutExit2, "F", "", 1, 1, 90},      // left-hand traffic
+           Man{7, kRoundaboutExit2, "G", "", 1, 1, 0},
+           Man{8, kRoundaboutExit2, "H", "", 1, 1, -90}});
     guidance(1, 300);
     CHECK(wait_shown(HUD_STRAIGHT, "A"));
     guidance(2, 300);
@@ -350,6 +353,14 @@ void test_icons()
     CHECK(wait_shown(43, "D"));
     guidance(5, 300);
     CHECK(wait_shown(46, "E"));
+    // Left-hand traffic (49..60) goes round the other way: right 58,
+    // straight on 55, left 52.
+    guidance(6, 300);
+    CHECK(wait_shown(58, "F"));
+    guidance(7, 300);
+    CHECK(wait_shown(55, "G"));
+    guidance(8, 300);
+    CHECK(wait_shown(52, "H"));
 }
 
 void test_clear_on_request_stops_the_keep_alive()
